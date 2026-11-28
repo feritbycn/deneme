@@ -1,42 +1,38 @@
-# Smart Focus AI v2.0.0
+# Smart Focus AI v3.0.0 — Android kaynak kodu
 
-Türkçe, Android 10–16 hedefli, çevrimdışı **yerel odaklama simülasyonu**. Orijinal SmartFocusAI projesinin paket adı ve koyu/neon mavi tasarım yönü korunmuştur.
-
-## Kapsam
-
-- Sabit, hareketli ve farklı boyutlardaki sentetik nesnelerle uygulama içi odaklama.
-- Hassasiyet, takip hızı, odak alanı, odak bölgesi ve hareket yumuşatma ayarları.
-- Manuel sürükleme, duraklatma ve sıfırlama.
-- 20/30/60 güncelleme/s hedefleri ve ölçülen güncelleme hızı (ekran FPS'i değildir), ortalama normalleştirilmiş sapma ve örnek sayısı.
-- DataStore kalıcı ayarlar; otomatik odaklama yeni süreçte kapalı başlar.
-- Dikey/yatay ekran için kaydırılabilir kontrol paneli; root ve ağ izni gerektirmez.
-
-**Sınır:** Bu sürüm PUBG veya başka oyunların ekranını okumaz, başka uygulamalara dokunma göndermez ve arka planda hedef kilitlemez. Harici ekran yakalama, yüzen pencere, AccessibilityService ve genel TFLite/OpenCV modeli kaldırıldı. Simülasyon, kendisinin oluşturduğu nesnelerin konumunu kullanır; eğitilmiş görüntü tanıma modeli veya gerçek GPU yapay zekâ performansı yoktur. Önceki şartnamedeki dış ekran yakalama/AI model/GPU/overlay teşhis işlevleri bu sürümde uygulanmamıştır.
+Bu deneysel proje, Android 10–16 cihazlarında kullanıcı onayıyla ekranı analiz etmek için MediaProjection, COCO SSD MobileNet ve LiteRT kullanır. Simülasyon ekranından farklı olarak arka plan yakalama ve yüzen durum paneli vardır. İsteğe bağlı deneysel erişilebilirlik kaydırması yalnızca kullanıcının seçtiği uygulama öndeyken denenir. Yalnızca açıkça izin veren oyunlarda kullanın. Koruma mekanizması atlatma, oyun belleğine müdahale veya root içermez. Çevrimiçi oyunlar bunu yasaklayabilir; hesap kaybı riski vardır.
 
 ## GitHub üzerinden APK
 
-1. ZIP'i çıkar. GitHub'da boş bir repository oluştur. ZIP'in kendisini değil, içindeki tüm dosyaları (özellikle `.github` gizli klasörü dahil) deponun köküne yükle.
-2. Dosyaları `main` dalına gönder. Actions etkinse iş akışı otomatik başlar. İstersen **Actions → Smart Focus AI - APK → Run workflow** ile elle çalıştır.
-3. İş tamamlanınca ilgili çalıştırmanın Artifacts bölümünden `SmartFocusAI-v2-debug` paketini indir, içindeki `app-debug.apk` dosyasını çıkar.
-4. Android'de gerekirse dosyayı açtığın uygulama için bilinmeyen kaynaklardan yükleme izni ver. Debug APK, Play Store dağıtımı için imzalı release yerine geçmez. Önceki APK farklı anahtarla imzalandıysa yükleme çakışabilir; kaldırma ayarları silebilir.
+1. ZIP'i çıkarın. İçeriğini, gizli `.github` klasörü dahil, yeni bir GitHub deposunun köküne yükleyin.
+2. Actions → **Smart Focus AI - APK** → Run workflow. `main` veya `master` dalına gönderince de çalışır.
+3. Yeşil derleme tamamlanınca Artifacts → **SmartFocusAI-v3-debug** paketini indirin.
+4. Paketi çıkarıp `app-debug.apk` dosyasını kurun. Eski sürüm farklı imzalıysa önce eski APK'yı kaldırmanız gerekebilir (ayarlar silinir).
 
-## Yerel derleme
+GitHub, Gradle 8.11.1, AGP 8.9.2, JDK 17, Android API 36 ve LiteRT 1.4.2 kullanır. TFLite modelini `tools/fetch-model.sh` ile indirir, dosya başlığını doğrular ve APK'nın içinde bulunduğunu kontrol eder. Gradle Wrapper ZIP içinde yoktur; workflow kurulu Gradle kullanır. Model ZIP içinde yoktur; GitHub derlemesi sırasında eklenir. Model kaynağı erişilemezse derleme hata verir; boş model kullanmaz. Model indirildikten sonra APK'da gömülü kalır, cihazda ağ bağlantısı gerekmez.
 
-JDK 17, Android SDK 36, Gradle 8.11.1 gereklidir. Gradle wrapper JAR dosyası bu pakette bulunmaz; GitHub Actions Gradle'ı doğrudan kurar. Android Studio'da Gradle kurulumunu seç veya `gradle wrapper --gradle-version 8.11.1` ile kendi ortamında oluştur.
+## Uygulama kullanımı
 
-```sh
-gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
-```
+1. Uygulamayı açın, gerekirse bildirim iznini verin.
+2. Ekran analizini başlatın ve Android'in ekran paylaşım onayını kabul edin. Tam ekran seçin; tek uygulama penceresinin koordinatları farklı olabilir.
+3. Yüzen paneli açın, sistem iznini verin. İzin ekranından geri dönün. Panel gelmezse düğmeye tekrar basın.
+4. İzinli oyun veya uygulamaya geçin. Panel, algılanan kişi sayısını, model süresini, ölçülen FPS ve çalışma durumunu gösterir. “Karakter bulunamadı” mesajı algılama olmamasıdır; ekran yakalama hatasıyla aynı şey değildir.
+5. Deneysel kaydırma kontrolü varsayılan olarak kapalıdır. Yalnızca açıkça izin veren bir test uygulaması için, yüklü uygulamalardan seçim yapın, erişilebilirlik ayarlarından Smart Focus AI servisini açın, uygulamaya dönüp deneysel otomatik hareketi açın. Android 13+ yandan yüklenen uygulamalarda erişilebilirlik izni kısıtlanabilir; işletim sistemi veya oyun reddederse kontrol çalışmaz. İzinli test ortamı dışında etkinleştirmeyin. Android otomatik kaydırmaları mevcut parmak hareketlerini kesebilir.
+6. Yüzen panelde DURAKLAT analiz ve hareketi keser; KAPAT yakalamayı ve paneli sonlandırır. Bildirimdeki Durdur düğmesi de ekran yakalamayı bitirir. Yeniden başlatmak için yeni ekran onayı gerekir.
 
-## Doğrulama
+## Bilinen sınırlamalar
 
-`TEST-RESULTS.txt` yerel JVM simülasyon testinin gerçek çıktısını içerir. Android derleme, lint, JUnit CI sonuçları ve gerçek Infinix GT 30 Pro testi henüz doğrulanmamıştır. CI derlemesi bu ortamda başlatılamadı (Android SDK/Gradle ve ağ erişimi yok).
+- Genel amaçlı SSD modeli gerçek fotoğraflardaki insanları öğrenmiştir. Oyun mankenleri, küçük/uzak karakterler, farklı kıyafetler, oyuncunun kendi karakteri ve engeller yüzünden algılama hatası olabilir. Oyunlara özel eğitim veya doğrulanmış model yoktur. Baş/gövde konumları kutudan yaklaşık hesaplanır; iskelet veya takım ayrımı yoktur.
+- Her oyun farklı kamera hassasiyetine sahiptir. Erişilebilirlik hareketi gönderilebilse de oyunun bunu kabul edeceği, istenen kamera hareketini yapacağı, sürekli takip edeceği veya ateş ederken çalışacağı garanti değildir. Çoklu dokunma/geri tepme/dürbün algılama özellikleri yoktur.
+- CPU çıkarımı kullanılır; GPU desteği eklenmemiştir. 10/20/30 FPS ayarı hedef üst sınırdır, ölçülen değer panelde görünür. Merkez kırpma ve gerektiğinde tam kare analizi farklı gecikmeler üretebilir.
+- Android ekran korumalı içerik yakalamaya izin vermeyebilir. Bazı üreticilerin güç yönetimi arka plan servislerini durdurabilir. Uygulama bunları aşmaya çalışmaz.
+- Görüntüler yalnızca cihaz belleğinde işlenir, sunucuya gönderilmez ve kalıcı kaydedilmez. Ekran paylaşımı açıkken ekrandaki diğer içerikler de analiz edilebilir; hassas ekranlarda durdurun.
+- Android SDK, Gradle ve model sunucusuna erişim bu geliştirme ortamında yoktu. APK derlenmedi, gerçek cihazda denenmedi. Gönderilen PUBG ekran görüntülerinde modelin tespit oranı ölçülmedi.
 
-Yerel simülasyon motoru testini Kotlin CLI ile yeniden çalıştırmak için:
+## Testler
 
-```sh
-kotlinc app/src/main/java/com/smartfocus/ai/sim/SimulationEngine.kt tools/Smoke.kt -include-runtime -d /tmp/sf-smoke.jar
-java -jar /tmp/sf-smoke.jar
-```
+`tools/Smoke.kt`: dört saf Kotlin kontrolü başarılı. Android birim testleri, lint ve APK oluşturma GitHub workflow'unda çalıştırılacaktır. Android gerçek cihaz testi değildir.
 
-108.000 adım testi gerçek zamanlı 30 dakika cihaz testi değildir.
+Model kaynak bağlantısı: https://storage.googleapis.com/download.tensorflow.org/models/tflite/coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip
+
+Android ekran yakalama dokümanı: https://developer.android.com/media/grow/media-projection

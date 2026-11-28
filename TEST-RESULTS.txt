@@ -1,8 +1,4 @@
-PASS static convergence
-PASS disabled
-PASS manual override
-PASS no target
-PASS 108000 simulated steps (30 minutes at 60 steps/s; not device runtime)
-
-NOT RUN: Android APK build, Android lint, GitHub Actions, physical phone compatibility, actual battery/thermal tests, Android UI lifecycle tests.
-Reason: no installed Android SDK or Gradle distribution; network DNS unavailable.
+PASS — Kotlin JVM smoke: 4 checks, center, bounded output, smoothing, reset.
+PASS — ZIP integrity, XML parse and workflow YAML parse (after packaging).
+NOT RUN — Android Gradle compilation, Android lint, JUnit via Gradle.
+NOT RUN — model download/inference, screenshots, real Android devices and games.
