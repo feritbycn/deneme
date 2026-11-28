@@ -1,0 +1,8 @@
+PASS static convergence
+PASS disabled
+PASS manual override
+PASS no target
+PASS 108000 simulated steps (30 minutes at 60 steps/s; not device runtime)
+
+NOT RUN: Android APK build, Android lint, GitHub Actions, physical phone compatibility, actual battery/thermal tests, Android UI lifecycle tests.
+Reason: no installed Android SDK or Gradle distribution; network DNS unavailable.
