@@ -11,6 +11,7 @@ import android.os.SystemClock
 import com.smartfocus.ai.model.FocusConfig
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,8 +20,9 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /** SSD MobileNet COCO model. Construct, run and close on the same worker thread. */
-class ObjectDetectorHelper(context: Context) : AutoCloseable {
+class ObjectDetectorHelper(context: Context, useGpu: Boolean = false) : AutoCloseable {
     private val interpreter: Interpreter
+    private var gpuDelegate: GpuDelegate? = null
     private val side = 300
     private val scaled = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(scaled)
@@ -38,7 +40,11 @@ class ObjectDetectorHelper(context: Context) : AutoCloseable {
                 stream.channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
             }
         }
-        interpreter = Interpreter(mapped, Interpreter.Options().setNumThreads(3))
+        val options=Interpreter.Options().setNumThreads(3)
+        try {
+            if(useGpu) { gpuDelegate=GpuDelegate(); options.addDelegate(gpuDelegate!!) }
+            interpreter = Interpreter(mapped,options)
+        } catch(e: Throwable) { gpuDelegate?.close(); scaled.recycle(); throw e }
         try {
             require(interpreter.getInputTensor(0).shape().contentEquals(intArrayOf(1, 300, 300, 3)))
             require(interpreter.getInputTensor(0).dataType() == DataType.UINT8)
@@ -47,7 +53,14 @@ class ObjectDetectorHelper(context: Context) : AutoCloseable {
             require(interpreter.getOutputTensor(1).shape().contentEquals(intArrayOf(1, 10)))
             require(interpreter.getOutputTensor(2).shape().contentEquals(intArrayOf(1, 10)))
             require(interpreter.getOutputTensor(3).shape().contentEquals(intArrayOf(1)))
-        } catch (e: Throwable) { interpreter.close(); throw e }
+        } catch (e: Throwable) { interpreter.close(); gpuDelegate?.close(); scaled.recycle(); throw e }
+    }
+
+    private var rawSummary = ""
+    fun detectPhoto(frame: Bitmap, config: FocusConfig): DetectionResult {
+        val start = SystemClock.elapsedRealtime()
+        val results = infer(frame, Rect(0,0,frame.width,frame.height),config, true)
+        return DetectionResult(results, SystemClock.elapsedRealtime()-start, rawSummary)
     }
 
     fun detect(frame: Bitmap, config: FocusConfig): DetectionResult {
@@ -60,10 +73,10 @@ class ObjectDetectorHelper(context: Context) : AutoCloseable {
         // Centre crop preserves more detail in landscape; fall back to full image.
         var results = infer(frame, centerCrop, config)
         if (results.isEmpty() && centerCrop != full) results = infer(frame, full, config)
-        return DetectionResult(results, SystemClock.elapsedRealtime() - start)
+        return DetectionResult(results, SystemClock.elapsedRealtime() - start, rawSummary)
     }
 
-    private fun infer(frame: Bitmap, region: Rect, config: FocusConfig): List<DetectedCharacter> {
+    private fun infer(frame: Bitmap, region: Rect, config: FocusConfig, photo: Boolean = false): List<DetectedCharacter> {
         val ratio = min(side.toFloat() / region.width(), side.toFloat() / region.height())
         val dw = region.width() * ratio
         val dh = region.height() * ratio
@@ -78,12 +91,16 @@ class ObjectDetectorHelper(context: Context) : AutoCloseable {
         }
         input.rewind()
         interpreter.runForMultipleInputsOutputs(arrayOf(input), mapOf<Int, Any>(0 to boxes, 1 to classes, 2 to scores, 3 to count))
+        val n = if(count[0].isFinite()) count[0].toInt().coerceIn(0,10) else 0
+        rawSummary = "Ham çıktı: $n • " + (0 until n).joinToString(" | ") { i ->
+            "sınıf ${classes[0][i]}: ${if(scores[0][i].isFinite()) (scores[0][i]*100).toInt() else 0}%"
+        }
         val result = ArrayList<DetectedCharacter>()
         fun fx(x: Float) = ((region.left+(x*side-padX)/ratio)/frame.width).coerceIn(0f,1f)
         fun fy(y: Float) = ((region.top+(y*side-padY)/ratio)/frame.height).coerceIn(0f,1f)
-        for (i in 0 until count[0].toInt().coerceIn(0,10)) {
+        for (i in 0 until n) {
             val score = scores[0][i]
-            if (!score.isFinite() || score < config.confidenceThreshold || classes[0][i].toInt() != 0) continue
+            if (!score.isFinite() || score < config.confidenceThreshold || !classes[0][i].isFinite() || classes[0][i].toInt() != 0) continue
             val b = boxes[0][i]
             if (b.any { !it.isFinite() }) continue
             val rect = RectF(fx(b[1]), fy(b[0]), fx(b[3]), fy(b[2]))
@@ -91,13 +108,13 @@ class ObjectDetectorHelper(context: Context) : AutoCloseable {
             val x = rect.centerX()
             val y = rect.top + rect.height()*config.focusZone.verticalRatio
             val d = hypot(x-.5f, y-.5f)
-            if (d <= config.focusAreaRadiusRatio) result.add(DetectedCharacter(rect, score, x, y, d))
+            if (photo || d <= config.focusAreaRadiusRatio) result.add(DetectedCharacter(rect, score, x, y, d))
         }
         return result
     }
 
-    override fun close() { interpreter.close(); scaled.recycle() }
+    override fun close() { try { interpreter.close() } finally { try { gpuDelegate?.close() } finally { scaled.recycle() } } }
 }
 
 data class DetectedCharacter(val boundingBox: RectF, val confidence: Float, val focusPointX: Float, val focusPointY: Float, val distanceToCenter: Float)
-data class DetectionResult(val candidates: List<DetectedCharacter>, val elapsedMs: Long)
+data class DetectionResult(val candidates: List<DetectedCharacter>, val elapsedMs: Long, val rawSummary: String = "")

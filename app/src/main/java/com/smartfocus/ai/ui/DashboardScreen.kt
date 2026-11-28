@@ -1,5 +1,9 @@
 package com.smartfocus.ai.ui
 
+import android.content.Intent
+import android.os.Build
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,13 +17,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smartfocus.ai.model.FocusRepository
+import com.smartfocus.ai.model.CapturePhase
 import com.smartfocus.ai.model.FocusZone
 import com.smartfocus.ai.model.PowerMode
 import java.util.Locale
@@ -31,10 +38,16 @@ fun DashboardScreen(
     onStartFloatingPanel: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenSimulation: () -> Unit,
+    onOpenPhoto: () -> Unit,
     onNotificationPermission: () -> Unit
 ) {
+    val context=LocalContext.current
     val config by FocusRepository.config.collectAsState()
     val telemetry by FocusRepository.telemetry.collectAsState()
+    val diagnostics by FocusRepository.diagnostics.collectAsState()
+    var previewOn by remember { mutableStateOf(FocusRepository.previewEnabled) }
+    LaunchedEffect(diagnostics.phase) { if(diagnostics.phase!=CapturePhase.RUNNING) previewOn=false }
+    val busy = diagnostics.phase==CapturePhase.REQUESTING || diagnostics.phase==CapturePhase.STARTING || diagnostics.phase==CapturePhase.STOPPING
     var chooseApp by remember{mutableStateOf(false)}
     if(chooseApp) AlertDialog(onDismissRequest={chooseApp=false}, title={Text("İzinli uygulamayı seç")}, text={
         Column(Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState())){
@@ -49,6 +62,7 @@ fun DashboardScreen(
     Row(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .background(bgBlack)
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -65,7 +79,7 @@ fun DashboardScreen(
         ) {
             Column {
                 Text("SMART FOCUS AI", color = neonBlue, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Text("v3.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
+                Text("v4.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
 
                 Row(
@@ -79,20 +93,36 @@ fun DashboardScreen(
                     Column {
                         Text("Ekran Analizi", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(
-                            "${telemetry.activeDelegate} • ${telemetry.inferenceTimeMs} ms • ${telemetry.framesPerSecond.toInt()} FPS",
+                            if(diagnostics.phase==CapturePhase.RUNNING && config.isEnabled) "${telemetry.activeDelegate} • ${telemetry.inferenceTimeMs} ms • ${telemetry.framesPerSecond.toInt()} FPS" else "Analiz etkin değil",
                             color = neonBlue,
                             fontSize = 11.sp
                         )
                     }
                     Switch(
-                        checked = config.isEnabled,
-                        onCheckedChange = { v -> FocusRepository.updateConfig { it.copy(isEnabled = v) } },
+                        checked = diagnostics.phase==CapturePhase.RUNNING && config.isEnabled,
+                        enabled = !busy,
+                        onCheckedChange = { v -> if(diagnostics.phase==CapturePhase.RUNNING) FocusRepository.updateConfig { it.copy(isEnabled=v,automaticControl=false) } else if(v) onRequestScreenCapture() },
                         colors = SwitchDefaults.colors(checkedThumbColor = neonBlue)
                     )
                 }
 
-                Text(telemetry.status, color = neonBlue, fontSize = 12.sp)
-                Text("Algılanan: ${telemetry.detectedCount} | Güven: ${(telemetry.confidence*100).toInt()}%", color = Color.White, fontSize=11.sp)
+                Text(if(diagnostics.phase==CapturePhase.RUNNING && !config.isEnabled) "Analiz duraklatıldı" else telemetry.status, color = neonBlue, fontSize = 12.sp)
+                Text(if(diagnostics.phase==CapturePhase.RUNNING && config.isEnabled) "Algılanan: ${telemetry.detectedCount} | Güven: ${(telemetry.confidence*100).toInt()}%" else "Algılanan: — | Güven: —", color = Color.White, fontSize=11.sp)
+                Text("Servis: ${diagnostics.phase.label} • ${diagnostics.message}",color=Color.LightGray,fontSize=11.sp)
+                Text("Kare: ${diagnostics.frames} • ${diagnostics.width} × ${diagnostics.height}",color=Color.LightGray,fontSize=11.sp)
+                Text(diagnostics.rawSummary,color=Color.LightGray,fontSize=11.sp)
+                OutlinedButton(onClick={
+                    val text="Smart Focus AI 4.0.0\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nServis: ${diagnostics.phase.label}\n${diagnostics.message}\nKare: ${diagnostics.frames} (${diagnostics.width}x${diagnostics.height})\n${telemetry.activeDelegate} | ${telemetry.inferenceTimeMs} ms | ${telemetry.framesPerSecond.toInt()} FPS\n${diagnostics.rawSummary}"
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Teşhis raporunu paylaş"))
+                },modifier=Modifier.fillMaxWidth()){Text("Teşhis raporunu paylaş",fontSize=11.sp)}
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=previewOn && diagnostics.phase==CapturePhase.RUNNING && config.isEnabled,onCheckedChange={v->
+                        previewOn=v; FocusRepository.previewEnabled=v
+                        if(!v) FocusRepository.updateDiagnostics { it.copy(preview=null) }
+                    },enabled=diagnostics.phase==CapturePhase.RUNNING && config.isEnabled)
+                    Text("Geçici kare önizlemesi",fontSize=11.sp)
+                }
+                if(config.isEnabled && previewOn) diagnostics.preview?.let { Image(it.asImageBitmap(),contentDescription="Son izinli ekran karesi",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp)) }
                 Spacer(Modifier.height(12.dp))
 
                 Text("Çalışma Modu", color = Color.LightGray, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -121,6 +151,7 @@ fun DashboardScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick=onOpenPhoto,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Galeriden fotoğraf testi",color=neonBlue)}
                 Button(
                     onClick = onOpenSimulation,
                     modifier = Modifier.fillMaxWidth(),
@@ -129,8 +160,8 @@ fun DashboardScreen(
                     Text("3B Simülasyon Ortamını Başlat", fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRequestScreenCapture, modifier = Modifier.weight(1f)) {
-                        Text(if (telemetry.captured) "Ekran analizini durdur" else "Ekran analizi başlat", color = neonBlue, fontSize = 11.sp)
+                    OutlinedButton(onClick = onRequestScreenCapture, enabled=!busy, modifier = Modifier.weight(1f)) {
+                        Text(if (diagnostics.phase==CapturePhase.RUNNING) "Ekran analizini durdur" else "Ekran analizi başlat", color = neonBlue, fontSize = 11.sp)
                     }
                     OutlinedButton(onClick = onStartFloatingPanel, modifier = Modifier.weight(1f)) {
                         Text("Yüzen Paneli Aç", color = neonBlue, fontSize = 11.sp)

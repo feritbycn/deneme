@@ -12,8 +12,8 @@ android {
         applicationId = "com.smartfocus.ai"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 4
+        versionName = "4.0.0"
 
     }
 
@@ -53,5 +53,6 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.google.ai.edge.litert:litert:1.4.2")
+    implementation("com.google.ai.edge.litert:litert-gpu:1.4.2")
     testImplementation("junit:junit:4.13.2")
 }

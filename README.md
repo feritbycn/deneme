@@ -1,38 +1,38 @@
-# Smart Focus AI v3.0.0 — Android kaynak kodu
+# Smart Focus AI 4.0.0
 
-Bu deneysel proje, Android 10–16 cihazlarında kullanıcı onayıyla ekranı analiz etmek için MediaProjection, COCO SSD MobileNet ve LiteRT kullanır. Simülasyon ekranından farklı olarak arka plan yakalama ve yüzen durum paneli vardır. İsteğe bağlı deneysel erişilebilirlik kaydırması yalnızca kullanıcının seçtiği uygulama öndeyken denenir. Yalnızca açıkça izin veren oyunlarda kullanın. Koruma mekanizması atlatma, oyun belleğine müdahale veya root içermez. Çevrimiçi oyunlar bunu yasaklayabilir; hesap kaybı riski vardır.
+V3 kaynak kodundan güncellenen Android 10–16 (minSdk 29, targetSdk 36) teşhis sürümü. GitHub Actions ile debug APK oluşturulur. Gerçek cihaz testi ve tam Android derlemesi bu ortamda yapılmadı.
 
-## GitHub üzerinden APK
+## APK oluşturma
 
-1. ZIP'i çıkarın. İçeriğini, gizli `.github` klasörü dahil, yeni bir GitHub deposunun köküne yükleyin.
-2. Actions → **Smart Focus AI - APK** → Run workflow. `main` veya `master` dalına gönderince de çalışır.
-3. Yeşil derleme tamamlanınca Artifacts → **SmartFocusAI-v3-debug** paketini indirin.
-4. Paketi çıkarıp `app-debug.apk` dosyasını kurun. Eski sürüm farklı imzalıysa önce eski APK'yı kaldırmanız gerekebilir (ayarlar silinir).
+1. ZIP'i çıkart, içindeki tüm dosya ve klasörleri (gizli `.github` klasörü dahil) GitHub deposunun köküne yükle.
+2. Actions > Smart Focus AI - APK > Run workflow. İlk push da derlemeyi başlatır.
+3. Başarılı işte Artifacts > SmartFocusAI-v4-debug arşivini indir ve içindeki APK'yı çıkart.
+4. APK'yı Android cihazına kur. Önceki debug APK başka imza ile oluşturulduysa Android güncellemeyi reddedebilir. Bu durumda önceki sürümü kaldırmak gerekebilir; ayarlar silinebilir. Kendi kalıcı imzalama anahtarını kullanmak sonraki sürümlerde bu sorunu önler.
 
-GitHub, Gradle 8.11.1, AGP 8.9.2, JDK 17, Android API 36 ve LiteRT 1.4.2 kullanır. TFLite modelini `tools/fetch-model.sh` ile indirir, dosya başlığını doğrular ve APK'nın içinde bulunduğunu kontrol eder. Gradle Wrapper ZIP içinde yoktur; workflow kurulu Gradle kullanır. Model ZIP içinde yoktur; GitHub derlemesi sırasında eklenir. Model kaynağı erişilemezse derleme hata verir; boş model kullanmaz. Model indirildikten sonra APK'da gömülü kalır, cihazda ağ bağlantısı gerekmez.
+CI, Android SDK 36 / JDK 17 / Gradle 8.11.1 kullanır, birim testleri ile lint ve debug APK derlemesini çalıştırır. Model resmi TensorFlow arşivinden CI sırasında alınır, TFLite başlığı kontrol edilir ve APK'da bulunduğu doğrulanır. Model ZIP içinde değildir. Yerel derleme için SDK 36, Gradle 8.11.1, JDK 17 ve `bash tools/fetch-model.sh` gerekir.
 
-## Uygulama kullanımı
+## V4'te neler değişti?
 
-1. Uygulamayı açın, gerekirse bildirim iznini verin.
-2. Ekran analizini başlatın ve Android'in ekran paylaşım onayını kabul edin. Tam ekran seçin; tek uygulama penceresinin koordinatları farklı olabilir.
-3. Yüzen paneli açın, sistem iznini verin. İzin ekranından geri dönün. Panel gelmezse düğmeye tekrar basın.
-4. İzinli oyun veya uygulamaya geçin. Panel, algılanan kişi sayısını, model süresini, ölçülen FPS ve çalışma durumunu gösterir. “Karakter bulunamadı” mesajı algılama olmamasıdır; ekran yakalama hatasıyla aynı şey değildir.
-5. Deneysel kaydırma kontrolü varsayılan olarak kapalıdır. Yalnızca açıkça izin veren bir test uygulaması için, yüklü uygulamalardan seçim yapın, erişilebilirlik ayarlarından Smart Focus AI servisini açın, uygulamaya dönüp deneysel otomatik hareketi açın. Android 13+ yandan yüklenen uygulamalarda erişilebilirlik izni kısıtlanabilir; işletim sistemi veya oyun reddederse kontrol çalışmaz. İzinli test ortamı dışında etkinleştirmeyin. Android otomatik kaydırmaları mevcut parmak hareketlerini kesebilir.
-6. Yüzen panelde DURAKLAT analiz ve hareketi keser; KAPAT yakalamayı ve paneli sonlandırır. Bildirimdeki Durdur düğmesi de ekran yakalamayı bitirir. Yeniden başlatmak için yeni ekran onayı gerekir.
+- Ekran analizi anahtarı artık kapalı servis için gerçek ekran paylaşımı iznini açar. Çalışan serviste duraklatır veya devam ettirir. Ayrı başlat/durdur düğmesi servis oturumunu kapatır.
+- Servis durumları: izin bekleniyor, başlatılıyor, çalışıyor, durduruluyor, kapalı, hata. İzin reddi, kapanma ve kare gelmemesi için ayrı durumlar.
+- RGBA kare aktarımı gerçek piksel/satır adımlarını kullanır; satır dolgusu, son satırın kısalığı ve renk sırası ele alınır.
+- Yakalanan kare sayısı, boyutları, ham model çıktısı, siyah kare uyarısı ve geçici kare önizlemesi. Önizleme varsayılan olarak kapalıdır, bellekte tutulur ve kaydedilmez. Durdurma sırasında temizlenir.
+- Galeriden fotoğraf seçip ekran yakalamadan bağımsız test. Algılanan kişilere yeşil çerçeve; model çıktısı, hata, gecikme. CPU ve isteğe bağlı GPU delegate denemesi; GPU başarısız olursa CPU ile tekrar denenir. Canlı ekran analizi V3 gibi CPU kullanır.
+- Metin teşhis raporunu paylaşma. Görsel rapora eklenmez.
+- Android 10–13 ekran dönüşünde yakalama boyutunu yeniden ayarlama, Android 14+ MediaProjection yeniden boyutlandırma callback'i korunur.
+- Ana ekran sistem çubuğu boşlukları ve yüzen panelde durum eşleştirme.
 
-## Bilinen sınırlamalar
+## Önerilen teşhis sırası
 
-- Genel amaçlı SSD modeli gerçek fotoğraflardaki insanları öğrenmiştir. Oyun mankenleri, küçük/uzak karakterler, farklı kıyafetler, oyuncunun kendi karakteri ve engeller yüzünden algılama hatası olabilir. Oyunlara özel eğitim veya doğrulanmış model yoktur. Baş/gövde konumları kutudan yaklaşık hesaplanır; iskelet veya takım ayrımı yoktur.
-- Her oyun farklı kamera hassasiyetine sahiptir. Erişilebilirlik hareketi gönderilebilse de oyunun bunu kabul edeceği, istenen kamera hareketini yapacağı, sürekli takip edeceği veya ateş ederken çalışacağı garanti değildir. Çoklu dokunma/geri tepme/dürbün algılama özellikleri yoktur.
-- CPU çıkarımı kullanılır; GPU desteği eklenmemiştir. 10/20/30 FPS ayarı hedef üst sınırdır, ölçülen değer panelde görünür. Merkez kırpma ve gerektiğinde tam kare analizi farklı gecikmeler üretebilir.
-- Android ekran korumalı içerik yakalamaya izin vermeyebilir. Bazı üreticilerin güç yönetimi arka plan servislerini durdurabilir. Uygulama bunları aşmaya çalışmaz.
-- Görüntüler yalnızca cihaz belleğinde işlenir, sunucuya gönderilmez ve kalıcı kaydedilmez. Ekran paylaşımı açıkken ekrandaki diğer içerikler de analiz edilebilir; hassas ekranlarda durdurun.
-- Android SDK, Gradle ve model sunucusuna erişim bu geliştirme ortamında yoktu. APK derlenmedi, gerçek cihazda denenmedi. Gönderilen PUBG ekran görüntülerinde modelin tespit oranı ölçülmedi.
+1. Başka ekran kaydedicileri kapat; deneysel otomatik hareketi kapalı tut.
+2. Ana ekrandan Galeriden fotoğraf testi > Fotoğraf seç. Önce CPU ile normal bir insan fotoğrafı kullan. Model sonucu veya hata ekranda yazacaktır.
+3. Geri dön, Ekran Analizi anahtarını aç ve Android ekran paylaşımı iznini onayla. Kare sayısı artmalı. Gerekirse geçici kare önizlemesini aç. Korumalı içerik görüntülenmeyebilir; sistemin kısıtlarını aşmaya çalışılmaz.
+4. Teşhis raporunu paylaş ile yalnızca teknik metni gönder. Görüntü almak için ayrıca ekran kaydedici çalıştırma; bazı cihazlarda mevcut paylaşım sonlanabilir.
 
-## Testler
+## Sınırlar ve gizlilik
 
-`tools/Smoke.kt`: dört saf Kotlin kontrolü başarılı. Android birim testleri, lint ve APK oluşturma GitHub workflow'unda çalıştırılacaktır. Android gerçek cihaz testi değildir.
+V3'ün genel amaçlı SSD MobileNet V1 modeli değişmedi. Oyun karakterlerini tanıma doğruluğu garanti edilmez. Yeni GPU denemesi yalnız fotoğraf ekranında. Canlı ekran performansı gerçek cihazda ölçülmedi. V3'ün deneysel otomatik hareket kodu geliştirilmedi; varsayılan olarak kapalıdır ve ekran analizi başlarken/duraklatılırken kapatılır. Yalnız açıkça izinli ortamda kullanılmalıdır; rekabetçi oyunlarda hesap yaptırımı riski vardır. Ekran paylaşımı ve erişilebilirlik izinleri hassastır; yalnız güvenilen uygulamalara ver. Kişisel ekranları paylaşırken önizlemeyi kapat.
 
-Model kaynak bağlantısı: https://storage.googleapis.com/download.tensorflow.org/models/tflite/coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip
+## Test durumu
 
-Android ekran yakalama dokümanı: https://developer.android.com/media/grow/media-projection
+`TEST-RESULTS.txt` dosyasına bak. Yerel Kotlin kontrolleri Android APK veya gerçek cihaz testinin yerine geçmez.

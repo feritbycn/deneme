@@ -1,6 +1,7 @@
 package com.smartfocus.ai.model
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,21 @@ data class FocusConfig(
     val powerMode: PowerMode = PowerMode.BALANCED
 )
 
+enum class CapturePhase(val label: String) {
+    IDLE("Kapalı"), REQUESTING("İzin bekleniyor"), STARTING("Başlatılıyor"), RUNNING("Çalışıyor"), STOPPING("Durduruluyor"), ERROR("Hata")
+}
+
+data class CaptureDiagnostics(
+    val phase: CapturePhase = CapturePhase.IDLE,
+    val message: String = "Hazır",
+    val frames: Long = 0,
+    val lastFrameMs: Long = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val rawSummary: String = "Henüz analiz yok",
+    val preview: Bitmap? = null
+)
+
 data class TrackingTelemetry(
     val detectedCount: Int = 0,
     val status: String = "Ekran izni bekleniyor",
@@ -57,6 +73,15 @@ object FocusRepository {
     private val _telemetry = MutableStateFlow(TrackingTelemetry())
     val telemetry: StateFlow<TrackingTelemetry> = _telemetry.asStateFlow()
 
+    private val _diagnostics = MutableStateFlow(CaptureDiagnostics())
+    val diagnostics: StateFlow<CaptureDiagnostics> = _diagnostics.asStateFlow()
+    @Volatile var previewEnabled = false
+    fun updateDiagnostics(transform: (CaptureDiagnostics) -> CaptureDiagnostics) { _diagnostics.update(transform) }
+    fun resetDiagnostics(phase: CapturePhase = CapturePhase.IDLE, message: String = "Hazır") {
+        _diagnostics.value = CaptureDiagnostics(phase = phase, message = message)
+        _telemetry.value = TrackingTelemetry(status = message)
+    }
+
     private var prefs: SharedPreferences?=null
     @Synchronized fun initialize(context: Context) {
         if(prefs!=null)return
@@ -72,7 +97,12 @@ object FocusRepository {
             powerMode=runCatching{PowerMode.valueOf(p.getString("power","BALANCED")!!)}.getOrDefault(PowerMode.BALANCED))
     }
     @Synchronized fun updateConfig(transform: (FocusConfig) -> FocusConfig) {
-        val c=transform(_config.value); _config.value=c
+        val old=_config.value
+        val c=transform(old); _config.value=c
+        if(old.isEnabled && !c.isEnabled && _diagnostics.value.phase==CapturePhase.RUNNING) {
+            _telemetry.value=TrackingTelemetry(status="Analiz duraklatıldı",captured=true,activeDelegate="CPU")
+            _diagnostics.update { it.copy(message="Duraklatıldı",rawSummary="Analiz duraklatıldı",preview=null) }
+        }
         prefs?.edit()?.putString("pkg",c.allowedPackage)?.putFloat("h",c.horizontalSensitivity)?.putFloat("v",c.verticalSensitivity)
             ?.putFloat("speed",c.trackingSpeed)?.putFloat("strength",c.focusStrength)?.putFloat("area",c.focusAreaRadiusRatio)
             ?.putFloat("smooth",c.motionSmoothing)?.putFloat("confidence",c.confidenceThreshold)?.putBoolean("autoSelect",c.autoTargetSelection)

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -22,6 +23,8 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.smartfocus.ai.MainActivity
+import com.smartfocus.ai.ai.RgbaFrame
+import com.smartfocus.ai.model.CapturePhase
 import com.smartfocus.ai.ai.FocusMath
 import com.smartfocus.ai.ai.ObjectDetectorHelper
 import com.smartfocus.ai.ai.Point
@@ -39,7 +42,23 @@ class ScreenCaptureService : Service() {
     private var reader: ImageReader? = null
     private var detector: ObjectDetectorHelper? = null
     private var bitmap: Bitmap? = null
-    private var rowBuffer: java.nio.ByteBuffer? = null
+    private var rgbaPixels: IntArray? = null
+    private var lastPreview = 0L
+    private var startedAt = 0L
+    @Volatile private var failure: String? = null
+    private var receivedFrames = 0L
+    private var lastReceived = 0L
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (closing) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - maxOf(lastReceived, startedAt) > 3500) {
+                FocusRepository.updateDiagnostics { it.copy(message="Yeni kare gelmiyor; ekran değişmemiş, paylaşım durmuş veya içerik korunuyor olabilir",preview=null,rawSummary="Yeni analiz sonucu yok") }
+                FocusRepository.updateTelemetry(TrackingTelemetry(status="Yeni kare bekleniyor",captured=true,activeDelegate="CPU"))
+            }
+            handler.postDelayed(this,1000)
+        }
+    }
     private val math = FocusMath()
     private var previous: Point? = null
     private var lastFrame = 0L
@@ -48,25 +67,27 @@ class ScreenCaptureService : Service() {
     private var fps = 0f
     @Volatile private var closing = false
     private val callback = object : MediaProjection.Callback() {
-        override fun onStop() { stopSelf() }
+        override fun onStop() { if (!closing) { failure = "Ekran paylaşımı Android tarafından sonlandırıldı"; stopSelf() } }
         override fun onCapturedContentResize(width: Int, height: Int) {
-            if (!closing && width > 0 && height > 0) try { resize(width,height) }
+            if (!closing && detector != null && width > 0 && height > 0) try { resize(width,height) }
             catch (e: Exception) { fail(e) }
         }
     }
     override fun onCreate() {
         super.onCreate()
+        FocusRepository.initialize(applicationContext)
         worker = HandlerThread("FocusVision").apply { start() }
         handler = Handler(worker.looper)
     }
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == STOP) { FocusRepository.resetDiagnostics(CapturePhase.STOPPING,"Durduruluyor"); stopSelf(); return START_NOT_STICKY }
         val result = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("DATA", Intent::class.java) else intent?.getParcelableExtra<Intent>("DATA")
-        if (result != Activity.RESULT_OK || data == null) { stopSelf(); return START_NOT_STICKY }
+        if (result != Activity.RESULT_OK || data == null) { failure="Geçerli ekran paylaşımı izni yok"; stopSelf(); return START_NOT_STICKY }
         if (projection != null) return START_NOT_STICKY
         try {
+            FocusRepository.resetDiagnostics(CapturePhase.STARTING,"Model yükleniyor")
             notification()
             projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(result,data)
             projection!!.registerCallback(callback,handler)
@@ -79,11 +100,23 @@ class ScreenCaptureService : Service() {
                     if(closing)return@post
                     detector = ObjectDetectorHelper(this)
                     resize(w,h)
+                    if(closing)return@post
+                    startedAt=SystemClock.elapsedRealtime()
+                    FocusRepository.updateDiagnostics { it.copy(phase=CapturePhase.RUNNING,message="İlk kare bekleniyor",width=reader?.width ?: 0,height=reader?.height ?: 0) }
+                    handler.postDelayed(watchdog,1000)
                     FocusRepository.updateTelemetry(TrackingTelemetry(status="Ekran yakalama hazır",captured=true,activeDelegate="CPU"))
                 } catch (e: Throwable) { fail(e) }
             }
         } catch (e: Exception) { fail(e) }
         return START_NOT_STICKY
+    }
+    @Suppress("DEPRECATION")
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if(Build.VERSION.SDK_INT>=34 || closing) return
+        val metrics=android.util.DisplayMetrics()
+        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
+        handler.post { if(!closing && detector!=null) try { resize(metrics.widthPixels,metrics.heightPixels) } catch(e: Exception) { fail(e) } }
     }
     private fun resize(w: Int,h: Int) {
         val scale = minOf(1f, 1280f/max(w,h))
@@ -99,43 +132,50 @@ class ScreenCaptureService : Service() {
         } catch (e: Exception) { newReader.close(); throw e }
         reader?.setOnImageAvailableListener(null,null); reader?.close()
         reader=newReader
-        bitmap?.recycle(); bitmap=null; rowBuffer=null
+        bitmap?.recycle(); bitmap=null; rgbaPixels=null
         math.reset(); previous=null
+        FocusRepository.updateDiagnostics { it.copy(width=width,height=height,preview=null) }
         newReader.setOnImageAvailableListener({ r ->
             val image = try { r.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
             try {
                 if (closing || reader !== r) return@setOnImageAvailableListener
                 val cfg=FocusRepository.config.value
                 val now=SystemClock.elapsedRealtime()
+                lastReceived=now; receivedFrames++
                 if (now-lastFrame < 1000L/cfg.powerMode.targetFps) return@setOnImageAvailableListener
                 lastFrame=now
                 if (!cfg.isEnabled) {
                     previous=null; math.reset(); frames=0; fpsStart=0; fps=0f
+                    FocusRepository.updateDiagnostics { it.copy(frames=receivedFrames,lastFrameMs=now,message="Duraklatıldı",rawSummary="Analiz duraklatıldı",preview=null) }
                     FocusRepository.updateTelemetry(TrackingTelemetry(status="Analiz duraklatıldı",captured=true,activeDelegate="CPU"))
                     return@setOnImageAvailableListener
                 }
                 val plane=image.planes[0]
-                require(plane.pixelStride==4)
-                val paddedWidth=plane.rowStride/plane.pixelStride
                 var bmp=bitmap
-                if (bmp==null || bmp.width!=paddedWidth || bmp.height!=height) {
-                    bmp?.recycle(); bmp=Bitmap.createBitmap(paddedWidth,height,Bitmap.Config.ARGB_8888); bitmap=bmp
+                if(bmp==null || bmp.width!=width || bmp.height!=height) {
+                    bmp?.recycle(); bmp=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888); bitmap=bmp
                 }
-                plane.buffer.rewind()
-                if(plane.buffer.remaining()>=bmp.byteCount) bmp.copyPixelsFromBuffer(plane.buffer)
-                else {
-                    var tmp=rowBuffer
-                    if(tmp==null || tmp.capacity()<bmp.byteCount){tmp=java.nio.ByteBuffer.allocateDirect(bmp.byteCount);rowBuffer=tmp}
-                    tmp.clear();tmp.put(plane.buffer);tmp.position(0);tmp.limit(bmp.byteCount);bmp.copyPixelsFromBuffer(tmp)
-                }
-                val cropped = if(paddedWidth==width) bmp else Bitmap.createBitmap(bmp,0,0,width,height)
-                try { analyze(cropped) } finally { if(cropped!==bmp) cropped.recycle() }
+                val pixels=rgbaPixels?.takeIf{it.size==width*height} ?: IntArray(width*height).also{rgbaPixels=it}
+                RgbaFrame.copy(plane.buffer,width,height,plane.rowStride,plane.pixelStride,pixels)
+                bmp.setPixels(pixels,0,width,0,0,width,height)
+                val step=maxOf(1,pixels.size/256)
+                val dark=(0 until pixels.size step step).all { val rgb=pixels[it]; ((rgb ushr 16) and 255)<=3 && ((rgb ushr 8) and 255)<=3 && (rgb and 255)<=3 }
+                analyze(bmp,dark)
             } catch (e: Throwable) { fail(e) } finally { image.close() }
         },handler)
     }
-    private fun analyze(frame: Bitmap) {
+    private fun analyze(frame: Bitmap, dark: Boolean) {
         val cfg=FocusRepository.config.value
         val result=detector!!.detect(frame,cfg)
+        if(closing || FocusRepository.diagnostics.value.phase!=CapturePhase.RUNNING || !FocusRepository.config.value.isEnabled) return
+        val stamp=SystemClock.elapsedRealtime()
+        val preview = if(FocusRepository.previewEnabled && stamp-lastPreview>=1000) {
+            lastPreview=stamp
+            val scale=minOf(1f,480f/max(frame.width,frame.height))
+            val small=Bitmap.createScaledBitmap(frame,(frame.width*scale).roundToInt().coerceAtLeast(1),(frame.height*scale).roundToInt().coerceAtLeast(1),true)
+            if(small===frame) frame.copy(Bitmap.Config.ARGB_8888,false) else small
+        } else null
+        FocusRepository.updateDiagnostics { d -> d.copy(frames=receivedFrames,lastFrameMs=lastReceived,message=if(dark) "Kare çok karanlık veya siyah; içerik korunuyor olabilir" else "Kare alındı ve model çalıştı",rawSummary=result.rawSummary,preview=if(FocusRepository.previewEnabled) preview ?: d.preview else null) }
         val now=SystemClock.elapsedRealtime()
         if(fpsStart==0L) fpsStart=now
         frames++
@@ -174,6 +214,8 @@ class ScreenCaptureService : Service() {
         startForeground(101,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     }
     private fun fail(e: Throwable) {
+        if(closing)return
+        failure = e.message ?: e.javaClass.simpleName
         android.util.Log.e("SmartFocus","Capture failed",e)
         FocusRepository.updateTelemetry(TrackingTelemetry(status="Hata: ${e.message ?: e.javaClass.simpleName}"))
         stopSelf()
@@ -181,13 +223,18 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         closing=true
         FocusRepository.updateConfig { it.copy(isEnabled=false,automaticControl=false) }
+        FocusRepository.previewEnabled=false
+        FocusRepository.resetDiagnostics(CapturePhase.STOPPING,"Kaynaklar kapatılıyor")
         handler.post {
-            reader?.setOnImageAvailableListener(null,null); display?.release(); reader?.close()
-            projection?.unregisterCallback(callback); projection?.stop(); detector?.close(); bitmap?.recycle()
+            handler.removeCallbacks(watchdog)
+            runCatching { reader?.setOnImageAvailableListener(null,null) }
+            runCatching { display?.release() }; runCatching { reader?.close() }
+            runCatching { projection?.unregisterCallback(callback) }; runCatching { projection?.stop() }
+            runCatching { detector?.close() }; runCatching { bitmap?.recycle() }
             display=null; reader=null; projection=null; detector=null; bitmap=null
+            FocusRepository.resetDiagnostics(if(failure==null) CapturePhase.IDLE else CapturePhase.ERROR, failure?.let { "Hata: $it" } ?: "Ekran analizi durdu")
             worker.quitSafely()
         }
-        if (!FocusRepository.telemetry.value.status.startsWith("Hata:")) FocusRepository.updateTelemetry(TrackingTelemetry(status="Ekran analizi durdu"))
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder?=null
