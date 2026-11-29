@@ -57,26 +57,16 @@ class ObjectDetectorHelper(context: Context, useGpu: Boolean = false) : AutoClos
     }
 
     private var rawSummary = ""
-    fun detectPhoto(frame: Bitmap, config: FocusConfig): DetectionResult {
-        val start = SystemClock.elapsedRealtime()
-        val results = infer(frame, Rect(0,0,frame.width,frame.height),config, true)
-        return DetectionResult(results, SystemClock.elapsedRealtime()-start, rawSummary)
-    }
-
+    val delegateName: String get() = if(gpuDelegate!=null) "GPU delegate (kısmi olabilir)" else "CPU"
+    // The photo and capture paths deliberately share the identical full-frame preprocessing.
+    fun detectPhoto(frame: Bitmap, config: FocusConfig): DetectionResult = detect(frame,config)
     fun detect(frame: Bitmap, config: FocusConfig): DetectionResult {
-        val start = SystemClock.elapsedRealtime()
-        val w = frame.width
-        val h = frame.height
-        val cropSide = min(w, h)
-        val centerCrop = Rect((w-cropSide)/2, (h-cropSide)/2, (w+cropSide)/2, (h+cropSide)/2)
-        val full = Rect(0, 0, w, h)
-        // Centre crop preserves more detail in landscape; fall back to full image.
-        var results = infer(frame, centerCrop, config)
-        if (results.isEmpty() && centerCrop != full) results = infer(frame, full, config)
-        return DetectionResult(results, SystemClock.elapsedRealtime() - start, rawSummary)
+        val start=SystemClock.elapsedRealtime()
+        val results=infer(frame,Rect(0,0,frame.width,frame.height),config)
+        return DetectionResult(results,SystemClock.elapsedRealtime()-start,rawSummary)
     }
 
-    private fun infer(frame: Bitmap, region: Rect, config: FocusConfig, photo: Boolean = false): List<DetectedCharacter> {
+    private fun infer(frame: Bitmap, region: Rect, config: FocusConfig): List<DetectedCharacter> {
         val ratio = min(side.toFloat() / region.width(), side.toFloat() / region.height())
         val dw = region.width() * ratio
         val dh = region.height() * ratio
@@ -108,9 +98,13 @@ class ObjectDetectorHelper(context: Context, useGpu: Boolean = false) : AutoClos
             val x = rect.centerX()
             val y = rect.top + rect.height()*config.focusZone.verticalRatio
             val d = hypot(x-.5f, y-.5f)
-            if (photo || d <= config.focusAreaRadiusRatio) result.add(DetectedCharacter(rect, score, x, y, d))
+            result.add(DetectedCharacter(rect, score, x, y, d))
         }
-        return result
+        val unique=DetectionGeometry.suppress(result,{it.confidence},{d->
+            val r=d.boundingBox; ImageBox(r.left,r.top,r.right,r.bottom)
+        })
+        rawSummary += "\nKişi adayları: ${result.size} • Benzersiz kutu: ${unique.size} • Eşik: ${(config.confidenceThreshold*100).toInt()}%"
+        return unique
     }
 
     override fun close() { try { interpreter.close() } finally { try { gpuDelegate?.close() } finally { scaled.recycle() } } }

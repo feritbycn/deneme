@@ -28,57 +28,62 @@ import kotlin.math.roundToInt
 private data class PhotoReport(val bitmap: Bitmap, val text: String)
 
 @Composable
-fun PhotoTestScreen(onBack: () -> Unit) {
+fun PhotoTestScreen(onBack: () -> Unit, initialFrame: Bitmap? = null) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<PhotoReport?>(null) }
+    var sourceFrame by remember { mutableStateOf(initialFrame) }
     var running by remember { mutableStateOf(false) }
-    var useGpu by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Galeriden normal bir kişi fotoğrafı seç.") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if(uri!=null && !running) {
-            running=true; report=null; message="Model çalışıyor…"
-            val gpu = useGpu
-            val cfg = FocusRepository.config.value
-            scope.launch {
-                try {
-                    report = withContext(Dispatchers.IO) {
-                        val source = ImageDecoder.createSource(context.contentResolver,uri)
-                        val bmp=ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+    var message by remember { mutableStateOf("Galeriden fotoğraf seç veya son yakalanan kareyi karşılaştır.") }
+    fun runComparison(uri: Uri? = null) {
+        if(running || (uri==null && sourceFrame==null)) return
+        running=true; report=null; message="Aynı görüntü CPU ve GPU ile karşılaştırılıyor…"
+        val cfg=FocusRepository.config.value
+        val previous=sourceFrame
+        scope.launch {
+            try {
+                val output=withContext(Dispatchers.IO) {
+                    val bmp=if(uri!=null) {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)) { decoder,info,_ ->
                             decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
-                            decoder.isMutableRequired=true
                             val w=info.size.width; val h=info.size.height
                             val factor=minOf(1f,1280f/maxOf(w,h))
                             decoder.setTargetSize((w*factor).roundToInt().coerceAtLeast(1),(h*factor).roundToInt().coerceAtLeast(1))
                         }
-                        var delegate = "CPU"
-                        val result = if(gpu) {
-                            try { ObjectDetectorHelper(context,true).use { delegate="GPU delegate (kısmi olabilir)"; it.detectPhoto(bmp,cfg) } }
-                            catch(e: Exception) { delegate="GPU başarısız; CPU: ${e.javaClass.simpleName}"; ObjectDetectorHelper(context).use { it.detectPhoto(bmp,cfg) } }
-                            catch(e: LinkageError) { delegate="GPU kitaplığı kullanılamadı; CPU"; ObjectDetectorHelper(context).use { it.detectPhoto(bmp,cfg) } }
-                        } else ObjectDetectorHelper(context).use { it.detectPhoto(bmp,cfg) }
-                        val canvas=Canvas(bmp)
-                        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=AndroidColor.GREEN;style=Paint.Style.STROKE;strokeWidth=3f}
-                        result.candidates.forEach { d -> val r=d.boundingBox;canvas.drawRect(r.left*bmp.width,r.top*bmp.height,r.right*bmp.width,r.bottom*bmp.height,paint) }
-                        PhotoReport(bmp,"Model çalıştı • $delegate • ${result.elapsedMs} ms\nKişi: ${result.candidates.size} • eşik: ${(cfg.confidenceThreshold*100).toInt()}%\n${result.rawSummary}")
-                    }
-                    message=report?.text.orEmpty()
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Throwable) { message="Test hatası: ${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
-                finally { running=false }
-            }
+                    } else requireNotNull(previous)
+                    val cpu=ObjectDetectorHelper(context).use { it.detectPhoto(bmp,cfg) }
+                    val gpu=runCatching { ObjectDetectorHelper(context,true).use { it.detectPhoto(bmp,cfg) } }
+                    val result=gpu.getOrNull() ?: cpu
+                    val annotated=bmp.copy(Bitmap.Config.ARGB_8888,true) ?: error("Görüntü kopyalanamadı")
+                    val canvas=Canvas(annotated)
+                    val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=AndroidColor.GREEN;style=Paint.Style.STROKE;strokeWidth=3f}
+                    result.candidates.forEach { d -> val r=d.boundingBox;canvas.drawRect(r.left*bmp.width,r.top*bmp.height,r.right*bmp.width,r.bottom*bmp.height,paint) }
+                    val details="Kare: ${bmp.width} × ${bmp.height}\nCPU: ${cpu.elapsedMs} ms • ${cpu.candidates.size} kişi\n${cpu.rawSummary}\n\n"+
+                        (gpu.getOrNull()?.let { "GPU delegate (kısmi olabilir): ${it.elapsedMs} ms • ${it.candidates.size} kişi\n${it.rawSummary}" }
+                            ?: "GPU kullanılamadı: ${gpu.exceptionOrNull()?.javaClass?.simpleName} • ${gpu.exceptionOrNull()?.message.orEmpty()}")+
+                        "\nÇerçeveler: ${if(gpu.isSuccess) "GPU" else "CPU"} sonucu."
+                    Pair(bmp,PhotoReport(annotated,details))
+                }
+                sourceFrame=output.first; report=output.second;message=output.second.text
+            } catch(e: kotlinx.coroutines.CancellationException){throw e}
+            catch(e: Throwable){message="Test hatası: ${e.javaClass.simpleName}: ${e.message.orEmpty()}"}
+            finally{running=false}
         }
     }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri:Uri?-> if(uri!=null) runComparison(uri)}
+    LaunchedEffect(initialFrame){if(initialFrame!=null) runComparison()}
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick=onBack) { Text("Geri") }
-            Text("Bağımsız fotoğraf testi",style=MaterialTheme.typography.headlineSmall)
+            OutlinedButton(onClick=onBack){Text("Geri")}
+            Text("Bağımsız fotoğraf testi",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.onBackground)
         }
-        Text("Bu test ekran paylaşımından ve otomatik kontrolden bağımsızdır. Fotoğraf cihazda işlenir, kaydedilmez.")
-        Row { Checkbox(checked=useGpu,onCheckedChange={useGpu=it},enabled=!running); Text("GPU dene (desteklenmezse CPU)") }
-        Button(onClick={picker.launch("image/*")},enabled=!running) { Text("Fotoğraf seç") }
+        Text("Her iki motor aynı görüntüyü ve eşiği kullanır. Fotoğraf yalnız cihaz belleğinde işlenir.",color=MaterialTheme.colorScheme.onBackground)
+        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Button(onClick={picker.launch("image/*")},enabled=!running){Text("Fotoğraf seç")}
+            OutlinedButton(onClick={runComparison()},enabled=!running && sourceFrame!=null){Text("Tekrar karşılaştır")}
+        }
         if(running) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(message)
+        Text(message,color=MaterialTheme.colorScheme.onBackground)
         report?.let { Image(it.bitmap.asImageBitmap(),contentDescription="Fotoğraf algılama sonucu",modifier=Modifier.fillMaxWidth().heightIn(max=360.dp)) }
     }
 }

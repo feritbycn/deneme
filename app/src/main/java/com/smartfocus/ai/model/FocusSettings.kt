@@ -33,6 +33,7 @@ data class FocusConfig(
     val focusZone: FocusZone = FocusZone.MIDDLE,
     val motionSmoothing: Float = 0.45f,
     val autoTargetSelection: Boolean = true,
+    val preferGpu: Boolean = true,
     val powerMode: PowerMode = PowerMode.BALANCED
 )
 
@@ -48,7 +49,10 @@ data class CaptureDiagnostics(
     val width: Int = 0,
     val height: Int = 0,
     val rawSummary: String = "Henüz analiz yok",
-    val preview: Bitmap? = null
+    val preview: Bitmap? = null,
+    val analyzedFrames: Long = 0,
+    val captureWidth: Int = 0,
+    val captureHeight: Int = 0
 )
 
 data class TrackingTelemetry(
@@ -76,6 +80,7 @@ object FocusRepository {
     private val _diagnostics = MutableStateFlow(CaptureDiagnostics())
     val diagnostics: StateFlow<CaptureDiagnostics> = _diagnostics.asStateFlow()
     @Volatile var previewEnabled = false
+    @Volatile var dashboardVisible = false
     fun updateDiagnostics(transform: (CaptureDiagnostics) -> CaptureDiagnostics) { _diagnostics.update(transform) }
     fun resetDiagnostics(phase: CapturePhase = CapturePhase.IDLE, message: String = "Hazır") {
         _diagnostics.value = CaptureDiagnostics(phase = phase, message = message)
@@ -94,6 +99,7 @@ object FocusRepository {
             focusAreaRadiusRatio=p.getFloat("area",.35f).coerceIn(.1f,.8f),motionSmoothing=p.getFloat("smooth",.45f).coerceIn(0f,.95f),
             confidenceThreshold=p.getFloat("confidence",.35f).coerceIn(.15f,.85f),autoTargetSelection=p.getBoolean("autoSelect",true),
             focusZone=runCatching{FocusZone.valueOf(p.getString("zone","MIDDLE")!!)}.getOrDefault(FocusZone.MIDDLE),
+            preferGpu=p.getBoolean("preferGpu",true),
             powerMode=runCatching{PowerMode.valueOf(p.getString("power","BALANCED")!!)}.getOrDefault(PowerMode.BALANCED))
     }
     @Synchronized fun updateConfig(transform: (FocusConfig) -> FocusConfig) {
@@ -106,7 +112,7 @@ object FocusRepository {
         prefs?.edit()?.putString("pkg",c.allowedPackage)?.putFloat("h",c.horizontalSensitivity)?.putFloat("v",c.verticalSensitivity)
             ?.putFloat("speed",c.trackingSpeed)?.putFloat("strength",c.focusStrength)?.putFloat("area",c.focusAreaRadiusRatio)
             ?.putFloat("smooth",c.motionSmoothing)?.putFloat("confidence",c.confidenceThreshold)?.putBoolean("autoSelect",c.autoTargetSelection)
-            ?.putString("zone",c.focusZone.name)?.putString("power",c.powerMode.name)?.apply()
+            ?.putBoolean("preferGpu",c.preferGpu)?.putString("zone",c.focusZone.name)?.putString("power",c.powerMode.name)?.apply()
     }
 
     fun updateTelemetry(telemetry: TrackingTelemetry) {

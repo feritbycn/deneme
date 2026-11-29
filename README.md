@@ -1,38 +1,35 @@
-# Smart Focus AI 4.0.0
+# Smart Focus AI 5.0.0
 
-V3 kaynak kodundan güncellenen Android 10–16 (minSdk 29, targetSdk 36) teşhis sürümü. GitHub Actions ile debug APK oluşturulur. Gerçek cihaz testi ve tam Android derlemesi bu ortamda yapılmadı.
+Android 10–16 (minSdk 29, targetSdk 36). V4 üzerine genel görüntü analizi ve teşhis güncellemesi. Android cihazda derleme ve çalıştırma bu ortamda doğrulanmadı.
 
-## APK oluşturma
+## GitHub APK
 
-1. ZIP'i çıkart, içindeki tüm dosya ve klasörleri (gizli `.github` klasörü dahil) GitHub deposunun köküne yükle.
-2. Actions > Smart Focus AI - APK > Run workflow. İlk push da derlemeyi başlatır.
-3. Başarılı işte Artifacts > SmartFocusAI-v4-debug arşivini indir ve içindeki APK'yı çıkart.
-4. APK'yı Android cihazına kur. Önceki debug APK başka imza ile oluşturulduysa Android güncellemeyi reddedebilir. Bu durumda önceki sürümü kaldırmak gerekebilir; ayarlar silinebilir. Kendi kalıcı imzalama anahtarını kullanmak sonraki sürümlerde bu sorunu önler.
+1. ZIP'i çıkart, `.github` dahil tüm içeriği GitHub deposunun köküne yükle. Eski V4 dosyalarını bu paketle değiştir.
+2. Actions > Smart Focus AI - APK > Run workflow. İlk main/master push da başlatır.
+3. Başarılı çalışmada Artifacts > SmartFocusAI-v5-debug > app-debug.apk.
+4. Önceki debug APK farklı anahtarla imzalandıysa Android güncelleme yerine kaldırıp yeniden kurma isteyebilir; ayarlar silinebilir.
 
-CI, Android SDK 36 / JDK 17 / Gradle 8.11.1 kullanır, birim testleri ile lint ve debug APK derlemesini çalıştırır. Model resmi TensorFlow arşivinden CI sırasında alınır, TFLite başlığı kontrol edilir ve APK'da bulunduğu doğrulanır. Model ZIP içinde değildir. Yerel derleme için SDK 36, Gradle 8.11.1, JDK 17 ve `bash tools/fetch-model.sh` gerekir.
+CI: Android SDK 36, Gradle 8.11.1, JDK 17; model indirme ve kontrolü, unit test, lint, debug APK. Model dosyası ZIP içinde değildir, CI sırasında önceki resmi TensorFlow arşivinden alınır.
 
-## V4'te neler değişti?
+## V5 değişiklikleri
 
-- Ekran analizi anahtarı artık kapalı servis için gerçek ekran paylaşımı iznini açar. Çalışan serviste duraklatır veya devam ettirir. Ayrı başlat/durdur düğmesi servis oturumunu kapatır.
-- Servis durumları: izin bekleniyor, başlatılıyor, çalışıyor, durduruluyor, kapalı, hata. İzin reddi, kapanma ve kare gelmemesi için ayrı durumlar.
-- RGBA kare aktarımı gerçek piksel/satır adımlarını kullanır; satır dolgusu, son satırın kısalığı ve renk sırası ele alınır.
-- Yakalanan kare sayısı, boyutları, ham model çıktısı, siyah kare uyarısı ve geçici kare önizlemesi. Önizleme varsayılan olarak kapalıdır, bellekte tutulur ve kaydedilmez. Durdurma sırasında temizlenir.
-- Galeriden fotoğraf seçip ekran yakalamadan bağımsız test. Algılanan kişilere yeşil çerçeve; model çıktısı, hata, gecikme. CPU ve isteğe bağlı GPU delegate denemesi; GPU başarısız olursa CPU ile tekrar denenir. Canlı ekran analizi V3 gibi CPU kullanır.
-- Metin teşhis raporunu paylaşma. Görsel rapora eklenmez.
-- Android 10–13 ekran dönüşünde yakalama boyutunu yeniden ayarlama, Android 14+ MediaProjection yeniden boyutlandırma callback'i korunur.
-- Ana ekran sistem çubuğu boşlukları ve yüzen panelde durum eşleştirme.
+- Fotoğraf ve canlı görüntü aynı tam-kare, en-boy oranını koruyan model giriş işlemini kullanır. V4'ün canlı analize özel merkez kırpma adımı kaldırıldı.
+- Canlı servis GPU delegate ile başlamayı dener, başlatma veya çıkarım başarısız olursa CPU'ya döner. GPU seçimi yeni paylaşım oturumunda uygulanır. Delegate kısmi olabilir; gerçek hız cihazda ölçülür.
+- Çakışan kişi kutuları IoU tabanlı filtreyle azaltılır. Bu kesin benzersiz kişi sayımı garantisi değildir.
+- Uygulama kendi ana ekranı görünürken analizi bekletir, böylece son dış ekran sonucu uygulamaya dönüldüğünde ezilmez. Yakalama yüzeyi ve son analiz boyutu ayrı gösterilir. Kare akışı durduğunda son sonuç eski olarak işaretlenir.
+- İsteğe bağlı son dış kare önizlemesi, bellekte orijinal yakalama boyutunda tutulur. Ana ekrandaki “Bu kareyi CPU / GPU ile test et” düğmesi ekran yakalamayı durdurup aynı kareyi her iki motorla karşılaştırır. Önizleme açılmadan ekran görüntüsü saklanmaz; görüntüler dosyaya veya ağa yazılmaz.
+- Fotoğraf testinde CPU ve GPU sonuçları, süreler ve ham sınıflar ayrı gösterilir. Koyu temada metinler okunur.
 
-## Önerilen teşhis sırası
+## Telefonda teşhis
 
-1. Başka ekran kaydedicileri kapat; deneysel otomatik hareketi kapalı tut.
-2. Ana ekrandan Galeriden fotoğraf testi > Fotoğraf seç. Önce CPU ile normal bir insan fotoğrafı kullan. Model sonucu veya hata ekranda yazacaktır.
-3. Geri dön, Ekran Analizi anahtarını aç ve Android ekran paylaşımı iznini onayla. Kare sayısı artmalı. Gerekirse geçici kare önizlemesini aç. Korumalı içerik görüntülenmeyebilir; sistemin kısıtlarını aşmaya çalışılmaz.
-4. Teşhis raporunu paylaş ile yalnızca teknik metni gönder. Görüntü almak için ayrıca ekran kaydedici çalıştırma; bazı cihazlarda mevcut paylaşım sonlanabilir.
+1. Başka ekran kaydedicileri kapat. Deneysel otomatik hareket kapalı kalsın.
+2. Ekran analizi başlat, Android izin ekranını onayla. Son dış kareyi bellekte tut seçeneğini etkinleştir.
+3. Galeride sıradan kişi fotoğrafını görüntüle. Birkaç saniye sonra uygulamaya dön.
+4. Son dış kare önizlemesinde fotoğraf gerçekten görünüyor mu kontrol et. Teşhis raporu son dış ekranın boyut ve model sonuçlarını gösterir. Sonra Bu kareyi CPU / GPU ile test et düğmesine bas.
+5. CPU ve GPU raporunu karşılaştır. Korumalı içerik yakalanamayabilir; bu kısıtlar aşılmaz.
 
-## Sınırlar ve gizlilik
+## Sınırlar
 
-V3'ün genel amaçlı SSD MobileNet V1 modeli değişmedi. Oyun karakterlerini tanıma doğruluğu garanti edilmez. Yeni GPU denemesi yalnız fotoğraf ekranında. Canlı ekran performansı gerçek cihazda ölçülmedi. V3'ün deneysel otomatik hareket kodu geliştirilmedi; varsayılan olarak kapalıdır ve ekran analizi başlarken/duraklatılırken kapatılır. Yalnız açıkça izinli ortamda kullanılmalıdır; rekabetçi oyunlarda hesap yaptırımı riski vardır. Ekran paylaşımı ve erişilebilirlik izinleri hassastır; yalnız güvenilen uygulamalara ver. Kişisel ekranları paylaşırken önizlemeyi kapat.
+Model genel amaçlı SSD MobileNet V1 olarak kaldı. Sanal oyun karakterlerinin tanınması veya herhangi bir oyunun otomatik kontrolü garanti edilmez. V3/V4'ten gelen deneysel hareket özelliği geliştirilmedi; yalnız açıkça izinli ortamda kullanılmalıdır. Erişilebilirlik hassas bir izindir. Teşhis için gerekli değildir. Rekabetçi oyunlarda hesap yaptırımı riski vardır. Önizleme hassas görüntü içerebilir, gerekli değilse kapatın.
 
-## Test durumu
-
-`TEST-RESULTS.txt` dosyasına bak. Yerel Kotlin kontrolleri Android APK veya gerçek cihaz testinin yerine geçmez.
+Yerel 13 Kotlin kontrolü başarılı. Android APK ve cihaz testi yapılmadı. Ayrıntı TEST-RESULTS.txt.

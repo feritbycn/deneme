@@ -39,6 +39,7 @@ fun DashboardScreen(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenSimulation: () -> Unit,
     onOpenPhoto: () -> Unit,
+    onTestCapturedFrame: (android.graphics.Bitmap) -> Unit,
     onNotificationPermission: () -> Unit
 ) {
     val context=LocalContext.current
@@ -79,7 +80,7 @@ fun DashboardScreen(
         ) {
             Column {
                 Text("SMART FOCUS AI", color = neonBlue, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Text("v4.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
+                Text("v5.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
 
                 Row(
@@ -109,10 +110,11 @@ fun DashboardScreen(
                 Text(if(diagnostics.phase==CapturePhase.RUNNING && !config.isEnabled) "Analiz duraklatıldı" else telemetry.status, color = neonBlue, fontSize = 12.sp)
                 Text(if(diagnostics.phase==CapturePhase.RUNNING && config.isEnabled) "Algılanan: ${telemetry.detectedCount} | Güven: ${(telemetry.confidence*100).toInt()}%" else "Algılanan: — | Güven: —", color = Color.White, fontSize=11.sp)
                 Text("Servis: ${diagnostics.phase.label} • ${diagnostics.message}",color=Color.LightGray,fontSize=11.sp)
-                Text("Kare: ${diagnostics.frames} • ${diagnostics.width} × ${diagnostics.height}",color=Color.LightGray,fontSize=11.sp)
+                Text("Son dış kare: ${diagnostics.frames} • ${diagnostics.width} × ${diagnostics.height} | Analiz: ${diagnostics.analyzedFrames}",color=Color.LightGray,fontSize=11.sp)
+                if(diagnostics.phase==CapturePhase.RUNNING) Text("Bu ekranda analiz bekletilir; son dış ekran sonucu korunur. Yön değişiminden sonraki yüzey: ${diagnostics.captureWidth} × ${diagnostics.captureHeight}",color=Color.LightGray,fontSize=11.sp)
                 Text(diagnostics.rawSummary,color=Color.LightGray,fontSize=11.sp)
                 OutlinedButton(onClick={
-                    val text="Smart Focus AI 4.0.0\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nServis: ${diagnostics.phase.label}\n${diagnostics.message}\nKare: ${diagnostics.frames} (${diagnostics.width}x${diagnostics.height})\n${telemetry.activeDelegate} | ${telemetry.inferenceTimeMs} ms | ${telemetry.framesPerSecond.toInt()} FPS\n${diagnostics.rawSummary}"
+                    val text="Smart Focus AI 5.0.0\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nServis: ${diagnostics.phase.label}\n${diagnostics.message}\nSon dış kare: ${diagnostics.frames} (${diagnostics.width}x${diagnostics.height}) | Analiz: ${diagnostics.analyzedFrames}\nYakalama yüzeyi: ${diagnostics.captureWidth}x${diagnostics.captureHeight}\nUygulama görünürken son dış sonuç korunur\n${telemetry.activeDelegate} | ${telemetry.inferenceTimeMs} ms | ${telemetry.framesPerSecond.toInt()} FPS\n${diagnostics.rawSummary}"
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Teşhis raporunu paylaş"))
                 },modifier=Modifier.fillMaxWidth()){Text("Teşhis raporunu paylaş",fontSize=11.sp)}
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -120,11 +122,19 @@ fun DashboardScreen(
                         previewOn=v; FocusRepository.previewEnabled=v
                         if(!v) FocusRepository.updateDiagnostics { it.copy(preview=null) }
                     },enabled=diagnostics.phase==CapturePhase.RUNNING && config.isEnabled)
-                    Text("Geçici kare önizlemesi",fontSize=11.sp)
+                    Text("Son dış kareyi bellekte tut (isteğe bağlı)",color=Color.LightGray,fontSize=11.sp)
                 }
-                if(config.isEnabled && previewOn) diagnostics.preview?.let { Image(it.asImageBitmap(),contentDescription="Son izinli ekran karesi",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp)) }
+                if(config.isEnabled && previewOn) diagnostics.preview?.let { frame ->
+                    Image(frame.asImageBitmap(),contentDescription="Son izinli ekran karesi",modifier=Modifier.fillMaxWidth().heightIn(max=180.dp))
+                    OutlinedButton(onClick={onTestCapturedFrame(frame)},modifier=Modifier.fillMaxWidth()){Text("Bu kareyi CPU / GPU ile test et",fontSize=11.sp)}
+                }
                 Spacer(Modifier.height(12.dp))
 
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=config.preferGpu,onCheckedChange={v->FocusRepository.updateConfig{it.copy(preferGpu=v)}},enabled=diagnostics.phase==CapturePhase.IDLE || diagnostics.phase==CapturePhase.ERROR)
+                    Text("GPU dene (CPU yedeği)",color=Color.LightGray,fontSize=11.sp)
+                }
+                Text("GPU seçimi yeni ekran paylaşımında uygulanır.",color=Color.Gray,fontSize=10.sp)
                 Text("Çalışma Modu", color = Color.LightGray, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 6.dp)) {
                     PowerMode.entries.forEach { mode ->

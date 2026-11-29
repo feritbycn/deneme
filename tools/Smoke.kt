@@ -14,5 +14,9 @@ fun main(){
     val offset=ByteBuffer.wrap(byteArrayOf(99,1,2,3,4)).apply{position(1)}
     RgbaFrame.copy(offset,1,1,4,4,out); check(out[0]==0x04010203)
     check(runCatching{RgbaFrame.copy(ByteBuffer.allocate(3),1,1,4,4,out)}.exceptionOrNull() is IllegalArgumentException)
-    println("PASS: 8 pure Kotlin checks (4 existing math; 4 RGBA stride/color/offset/length)")
+    val a=ImageBox(0f,0f,1f,1f); val b=ImageBox(.1f,.1f,.9f,.9f); val c=ImageBox(1f,0f,2f,1f)
+    check(a.iou(a)==1f);check(a.iou(c)==0f);check(kotlin.math.abs(a.iou(b)-.64f)<.0001f)
+    check(DetectionGeometry.suppress(listOf(b to .5f,a to .9f,c to .8f),{it.second},{it.first})==listOf(a to .9f,c to .8f))
+    check(DetectionGeometry.suppress(emptyList<ImageBox>(),{1f},{it}).isEmpty())
+    println("PASS: 13 pure Kotlin checks (4 math; 4 RGBA; 5 detection geometry)")
 }

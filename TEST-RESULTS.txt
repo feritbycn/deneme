@@ -1,6 +1,5 @@
-Smart Focus AI v4.0.0 – local verification
-PASS: 8 pure Kotlin checks (4 existing FocusMath checks; 4 new RGBA stride/color/offset/length checks).
-Command: kotlinc app/src/main/java/com/smartfocus/ai/ai/{FocusMath,RgbaFrame}.kt tools/Smoke.kt -include-runtime -d /tmp/sf4-smoke.jar && java -jar /tmp/sf4-smoke.jar
-Android SDK / Gradle full build: NOT RUN (SDK and Gradle not installed in the execution environment).
-Android device, MediaProjection, model download/inference, GPU delegate, actual game compatibility: NOT TESTED.
-GitHub Actions configured to run testDebugUnitTest lintDebug assembleDebug and check model in APK.
+Smart Focus AI 5.0.0
+PASS: 13 pure Kotlin checks (4 math; 4 RGBA; 5 detection geometry).
+Command: kotlinc app/src/main/java/com/smartfocus/ai/ai/{FocusMath,RgbaFrame,DetectionGeometry}.kt tools/Smoke.kt -include-runtime -d smoke.jar && java -jar smoke.jar
+JUnit geometry tests added; Android Gradle/JUnit, lint and APK not executed locally (SDK and Gradle unavailable). GitHub workflow configured to execute these.
+NOT TESTED: Android device, actual MediaProjection frames, live GPU delegate, model outputs on phone, games.

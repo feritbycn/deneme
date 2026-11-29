@@ -13,6 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
@@ -25,12 +28,15 @@ import com.smartfocus.ai.ui.DashboardScreen
 import com.smartfocus.ai.ui.SimulationCanvasScreen
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() { super.onStart(); FocusRepository.dashboardVisible=true }
+    override fun onStop() { FocusRepository.dashboardVisible=false; super.onStop() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FocusRepository.initialize(applicationContext)
         setContent {
             var inSimulation by remember { mutableStateOf(false) }
             var inPhoto by remember { mutableStateOf(false) }
+            var testFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
             val appList=remember {
                 @Suppress("DEPRECATION")
                 packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
@@ -55,7 +61,8 @@ class MainActivity : ComponentActivity() {
                 if(Settings.canDrawOverlays(this)) startForegroundService(Intent(this,FloatingControlService::class.java))
             }
             MaterialTheme(colorScheme=darkColorScheme()) {
-                if(inPhoto) PhotoTestScreen(onBack={inPhoto=false})
+                Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+                if(inPhoto) PhotoTestScreen(onBack={inPhoto=false;testFrame=null},initialFrame=testFrame)
                 else if(inSimulation) SimulationCanvasScreen(onBack={inSimulation=false})
                 else DashboardScreen(
                     appList=appList,
@@ -76,7 +83,11 @@ class MainActivity : ComponentActivity() {
                         else startForegroundService(Intent(this,FloatingControlService::class.java))
                     },
                     onOpenAccessibilitySettings={startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))},
+                    onTestCapturedFrame={ frame ->
+                        testFrame=frame; stopService(Intent(this,ScreenCaptureService::class.java)); stopService(Intent(this,FloatingControlService::class.java)); FocusRepository.updateConfig{it.copy(isEnabled=false,automaticControl=false)}; inPhoto=true
+                    },
                     onOpenPhoto={
+                        testFrame=null
                         stopService(Intent(this,ScreenCaptureService::class.java)); stopService(Intent(this,FloatingControlService::class.java));
                         FocusRepository.updateConfig{it.copy(isEnabled=false,automaticControl=false)};inPhoto=true
                     },
@@ -86,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onNotificationPermission={if(Build.VERSION.SDK_INT>=33)notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}
                 )
+                }
             }
         }
     }

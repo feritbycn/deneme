@@ -41,6 +41,28 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var detector: ObjectDetectorHelper? = null
+    private var backend = "CPU"
+    private var analyzedFrames = 0L
+    private var wasDashboard = false
+    private fun openDetector() {
+        if(FocusRepository.config.value.preferGpu) {
+            try { detector=ObjectDetectorHelper(this,true); backend=detector!!.delegateName; return }
+            catch(e: Exception) { backend="CPU (GPU başlatılamadı: ${e.javaClass.simpleName})" }
+            catch(e: LinkageError) { backend="CPU (GPU kitaplığı yok)" }
+        } else backend="CPU"
+        detector=ObjectDetectorHelper(this)
+    }
+    private fun infer(frame: Bitmap, cfg: com.smartfocus.ai.model.FocusConfig): com.smartfocus.ai.ai.DetectionResult {
+        try { return detector!!.detect(frame,cfg) }
+        catch(e: Exception) { if(!backend.startsWith("GPU")) throw e; switchToCpu(e) }
+        catch(e: LinkageError) { if(!backend.startsWith("GPU")) throw e; switchToCpu(e) }
+        return detector!!.detect(frame,cfg)
+    }
+    private fun switchToCpu(e: Throwable) {
+        runCatching { detector?.close() }; detector=null
+        backend="CPU (GPU analiz hatası: ${e.javaClass.simpleName})"
+        detector=ObjectDetectorHelper(this)
+    }
     private var bitmap: Bitmap? = null
     private var rgbaPixels: IntArray? = null
     private var lastPreview = 0L
@@ -52,9 +74,9 @@ class ScreenCaptureService : Service() {
         override fun run() {
             if (closing) return
             val now = SystemClock.elapsedRealtime()
-            if (now - maxOf(lastReceived, startedAt) > 3500) {
-                FocusRepository.updateDiagnostics { it.copy(message="Yeni kare gelmiyor; ekran değişmemiş, paylaşım durmuş veya içerik korunuyor olabilir",preview=null,rawSummary="Yeni analiz sonucu yok") }
-                FocusRepository.updateTelemetry(TrackingTelemetry(status="Yeni kare bekleniyor",captured=true,activeDelegate="CPU"))
+            if (!FocusRepository.dashboardVisible && FocusRepository.config.value.isEnabled && now - maxOf(lastReceived, startedAt) > 3500) {
+                FocusRepository.updateDiagnostics { it.copy(message="Yeni kare gelmiyor; son dış sonuç korunuyor. Ekran değişmemiş veya paylaşım durmuş olabilir") }
+                FocusRepository.updateTelemetry(FocusRepository.telemetry.value.copy(status="Yeni kare bekleniyor • son sonuç",framesPerSecond=0f,isLocked=false,deltaX=0f,deltaY=0f))
             }
             handler.postDelayed(this,1000)
         }
@@ -98,13 +120,13 @@ class ScreenCaptureService : Service() {
             handler.post {
                 try {
                     if(closing)return@post
-                    detector = ObjectDetectorHelper(this)
+                    openDetector()
                     resize(w,h)
                     if(closing)return@post
                     startedAt=SystemClock.elapsedRealtime()
-                    FocusRepository.updateDiagnostics { it.copy(phase=CapturePhase.RUNNING,message="İlk kare bekleniyor",width=reader?.width ?: 0,height=reader?.height ?: 0) }
+                    FocusRepository.updateDiagnostics { it.copy(phase=CapturePhase.RUNNING,message="İlk kare bekleniyor",captureWidth=reader?.width ?: 0,captureHeight=reader?.height ?: 0) }
                     handler.postDelayed(watchdog,1000)
-                    FocusRepository.updateTelemetry(TrackingTelemetry(status="Ekran yakalama hazır",captured=true,activeDelegate="CPU"))
+                    FocusRepository.updateTelemetry(TrackingTelemetry(status="Ekran yakalama hazır",captured=true,activeDelegate=backend))
                 } catch (e: Throwable) { fail(e) }
             }
         } catch (e: Exception) { fail(e) }
@@ -134,7 +156,7 @@ class ScreenCaptureService : Service() {
         reader=newReader
         bitmap?.recycle(); bitmap=null; rgbaPixels=null
         math.reset(); previous=null
-        FocusRepository.updateDiagnostics { it.copy(width=width,height=height,preview=null) }
+        FocusRepository.updateDiagnostics { it.copy(captureWidth=width,captureHeight=height) }
         newReader.setOnImageAvailableListener({ r ->
             val image = try { r.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
             try {
@@ -142,12 +164,18 @@ class ScreenCaptureService : Service() {
                 val cfg=FocusRepository.config.value
                 val now=SystemClock.elapsedRealtime()
                 lastReceived=now; receivedFrames++
+                // Returning to the dashboard must not overwrite the last external test frame.
+                if (FocusRepository.dashboardVisible) {
+                    if(!wasDashboard){ wasDashboard=true; previous=null; math.reset(); fpsStart=0; frames=0; fps=0f }
+                    return@setOnImageAvailableListener
+                }
+                if(wasDashboard){ wasDashboard=false; lastFrame=0; lastPreview=0 }
                 if (now-lastFrame < 1000L/cfg.powerMode.targetFps) return@setOnImageAvailableListener
                 lastFrame=now
                 if (!cfg.isEnabled) {
                     previous=null; math.reset(); frames=0; fpsStart=0; fps=0f
                     FocusRepository.updateDiagnostics { it.copy(frames=receivedFrames,lastFrameMs=now,message="Duraklatıldı",rawSummary="Analiz duraklatıldı",preview=null) }
-                    FocusRepository.updateTelemetry(TrackingTelemetry(status="Analiz duraklatıldı",captured=true,activeDelegate="CPU"))
+                    FocusRepository.updateTelemetry(TrackingTelemetry(status="Analiz duraklatıldı",captured=true,activeDelegate=backend))
                     return@setOnImageAvailableListener
                 }
                 val plane=image.planes[0]
@@ -166,29 +194,37 @@ class ScreenCaptureService : Service() {
     }
     private fun analyze(frame: Bitmap, dark: Boolean) {
         val cfg=FocusRepository.config.value
-        val result=detector!!.detect(frame,cfg)
-        if(closing || FocusRepository.diagnostics.value.phase!=CapturePhase.RUNNING || !FocusRepository.config.value.isEnabled) return
+        val result=infer(frame,cfg)
+        if(closing || FocusRepository.dashboardVisible || FocusRepository.diagnostics.value.phase!=CapturePhase.RUNNING || !FocusRepository.config.value.isEnabled) return
+        analyzedFrames++
         val stamp=SystemClock.elapsedRealtime()
-        val preview = if(FocusRepository.previewEnabled && stamp-lastPreview>=1000) {
+        // Keep a matching frame and result together; store only while explicitly enabled.
+        val preview = if(FocusRepository.previewEnabled && (stamp-lastPreview>=1000 || FocusRepository.diagnostics.value.preview==null)) {
             lastPreview=stamp
-            val scale=minOf(1f,480f/max(frame.width,frame.height))
-            val small=Bitmap.createScaledBitmap(frame,(frame.width*scale).roundToInt().coerceAtLeast(1),(frame.height*scale).roundToInt().coerceAtLeast(1),true)
-            if(small===frame) frame.copy(Bitmap.Config.ARGB_8888,false) else small
+            frame.copy(Bitmap.Config.ARGB_8888,false)
         } else null
-        FocusRepository.updateDiagnostics { d -> d.copy(frames=receivedFrames,lastFrameMs=lastReceived,message=if(dark) "Kare çok karanlık veya siyah; içerik korunuyor olabilir" else "Kare alındı ve model çalıştı",rawSummary=result.rawSummary,preview=if(FocusRepository.previewEnabled) preview ?: d.preview else null) }
+        FocusRepository.updateDiagnostics { d ->
+            if(FocusRepository.dashboardVisible || (FocusRepository.previewEnabled && preview==null)) d else d.copy(frames=receivedFrames,analyzedFrames=analyzedFrames,
+                width=frame.width,height=frame.height,lastFrameMs=stamp,
+                message=if(dark) "Kare çok karanlık veya siyah; içerik korunuyor olabilir" else "Dış ekran karesi analiz edildi",
+                rawSummary=result.rawSummary,
+                preview=if(FocusRepository.previewEnabled) preview ?: d.preview else null)
+        }
+        if(FocusRepository.dashboardVisible) return
         val now=SystemClock.elapsedRealtime()
         if(fpsStart==0L) fpsStart=now
         frames++
         if(now-fpsStart>=1000) { fps=frames*1000f/(now-fpsStart); frames=0; fpsStart=now }
-        val target = if(cfg.autoTargetSelection) result.candidates.minByOrNull { it.distanceToCenter }
+        val eligible=result.candidates.filter{it.distanceToCenter<=cfg.focusAreaRadiusRatio}
+        val target = if(cfg.autoTargetSelection) eligible.minByOrNull { it.distanceToCenter }
         else {
             val p=previous
-            if(p==null) result.candidates.maxByOrNull { it.confidence }
-            else result.candidates.minByOrNull { kotlin.math.hypot(it.focusPointX-p.x,it.focusPointY-p.y) }
+            if(p==null) eligible.maxByOrNull { it.confidence }
+            else eligible.minByOrNull { kotlin.math.hypot(it.focusPointX-p.x,it.focusPointY-p.y) }
         }
         if(target==null) {
             previous=null; math.reset()
-            FocusRepository.updateTelemetry(TrackingTelemetry(status="Karakter bulunamadı",captured=true,framesPerSecond=fps,inferenceTimeMs=result.elapsedMs,activeDelegate="CPU"))
+            FocusRepository.updateTelemetry(TrackingTelemetry(detectedCount=result.candidates.size,status=if(result.candidates.isEmpty()) "Kişi bulunamadı" else "Kişi algılandı • odak alanı dışında",captured=true,framesPerSecond=fps,inferenceTimeMs=result.elapsedMs,activeDelegate=backend))
             return
         }
         val p=Point(target.focusPointX,target.focusPointY); previous=p
@@ -196,14 +232,14 @@ class ScreenCaptureService : Service() {
         val delta=math.correction(smooth,cfg.horizontalSensitivity,cfg.verticalSensitivity,cfg.focusStrength,cfg.trackingSpeed)
         val control=FocusAccessibilityService.instance
         val status=when {
-            !cfg.automaticControl -> "Karakter algılandı • analiz modu"
+            FocusRepository.dashboardVisible || !cfg.automaticControl -> "Karakter algılandı • analiz modu"
             control==null -> "Erişilebilirlik izni yok"
             cfg.allowedPackage.isBlank() -> "Uygulama paketi seçilmedi"
             else -> control.requestAdjustment(delta.x,delta.y,cfg.allowedPackage)
         }
         FocusRepository.updateTelemetry(TrackingTelemetry(detectedCount=result.candidates.size,status=status,captured=true,
             framesPerSecond=fps,confidence=target.confidence,isLocked=true,targetX=smooth.x,targetY=smooth.y,
-            deltaX=delta.x,deltaY=delta.y,inferenceTimeMs=result.elapsedMs,activeDelegate="CPU"))
+            deltaX=delta.x,deltaY=delta.y,inferenceTimeMs=result.elapsedMs,activeDelegate=backend))
     }
     private fun notification() {
         val channel="focus_capture"
