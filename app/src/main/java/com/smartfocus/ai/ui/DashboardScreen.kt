@@ -80,7 +80,7 @@ fun DashboardScreen(
         ) {
             Column {
                 Text("SMART FOCUS AI", color = neonBlue, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Text("v5.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
+                Text("v6.0 • Android 10–16", color = Color.Gray, fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
 
                 Row(
@@ -114,7 +114,7 @@ fun DashboardScreen(
                 if(diagnostics.phase==CapturePhase.RUNNING) Text("Bu ekranda analiz bekletilir; son dış ekran sonucu korunur. Yön değişiminden sonraki yüzey: ${diagnostics.captureWidth} × ${diagnostics.captureHeight}",color=Color.LightGray,fontSize=11.sp)
                 Text(diagnostics.rawSummary,color=Color.LightGray,fontSize=11.sp)
                 OutlinedButton(onClick={
-                    val text="Smart Focus AI 5.0.0\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nServis: ${diagnostics.phase.label}\n${diagnostics.message}\nSon dış kare: ${diagnostics.frames} (${diagnostics.width}x${diagnostics.height}) | Analiz: ${diagnostics.analyzedFrames}\nYakalama yüzeyi: ${diagnostics.captureWidth}x${diagnostics.captureHeight}\nUygulama görünürken son dış sonuç korunur\n${telemetry.activeDelegate} | ${telemetry.inferenceTimeMs} ms | ${telemetry.framesPerSecond.toInt()} FPS\n${diagnostics.rawSummary}"
+                    val text="Smart Focus AI 6.0.0\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nServis: ${diagnostics.phase.label}\n${diagnostics.message}\nSon dış kare: ${diagnostics.frames} (${diagnostics.width}x${diagnostics.height}) | Analiz: ${diagnostics.analyzedFrames}\nYakalama yüzeyi: ${diagnostics.captureWidth}x${diagnostics.captureHeight}\nUygulama görünürken son dış sonuç korunur\n${telemetry.activeDelegate} | ${telemetry.inferenceTimeMs} ms | ${telemetry.framesPerSecond.toInt()} FPS\n${diagnostics.rawSummary}"
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Teşhis raporunu paylaş"))
                 },modifier=Modifier.fillMaxWidth()){Text("Teşhis raporunu paylaş",fontSize=11.sp)}
                 Row(verticalAlignment=Alignment.CenterVertically) {

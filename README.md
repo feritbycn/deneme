@@ -1,17 +1,24 @@
-# Smart Focus AI 5.0.0
+# Smart Focus AI 6.0.0
 
-Android 10–16 (minSdk 29, targetSdk 36). V4 üzerine genel görüntü analizi ve teşhis güncellemesi. Android cihazda derleme ve çalıştırma bu ortamda doğrulanmadı.
+Android 10–16 (minSdk 29, targetSdk 36). V5 üzerine genel görüntü analizi ve teşhis güncellemesi. Android cihazda derleme ve çalıştırma bu ortamda doğrulanmadı.
 
 ## GitHub APK
 
-1. ZIP'i çıkart, `.github` dahil tüm içeriği GitHub deposunun köküne yükle. Eski V4 dosyalarını bu paketle değiştir.
+1. ZIP'i çıkart, `.github` dahil tüm içeriği GitHub deposunun köküne yükle. Eski V5 dosyalarını bu paketle değiştir.
 2. Actions > Smart Focus AI - APK > Run workflow. İlk main/master push da başlatır.
-3. Başarılı çalışmada Artifacts > SmartFocusAI-v5-debug > app-debug.apk.
+3. Başarılı çalışmada Artifacts > SmartFocusAI-v6-debug > app-debug.apk.
 4. Önceki debug APK farklı anahtarla imzalandıysa Android güncelleme yerine kaldırıp yeniden kurma isteyebilir; ayarlar silinebilir.
 
 CI: Android SDK 36, Gradle 8.11.1, JDK 17; model indirme ve kontrolü, unit test, lint, debug APK. Model dosyası ZIP içinde değildir, CI sırasında önceki resmi TensorFlow arşivinden alınır.
 
-## V5 değişiklikleri
+## V6 değişiklikleri
+
+- Genel görüntü analizi için ekranın neredeyse tamamını kaplayan geniş belirsiz kutular ayrı tutulur; bu sezgisel filtre çok yakın kişileri de atlayabilir.
+- IoU ve benzer alanlı iç içe kutu denetimi ile mükerrer sonuçlar azaltılır. Yakın ancak farklı kutuları korumak için merkez ve alan benzerliği de kontrol edilir.
+- Ham kişi adayı, geniş/belirsiz, geçersiz, tekrar ve kalan kutu sayıları raporlanır. Kalan kutu sayısı kesin kişi sayısı değildir.
+- Model ve deneysel hareket servisi değiştirilmedi. Oyun uyumluluğu doğrulanmadı; otomatik hareket için herhangi bir koruma aşımı yapılmadı.
+
+## V5 değişiklikleri (korundu)
 
 - Fotoğraf ve canlı görüntü aynı tam-kare, en-boy oranını koruyan model giriş işlemini kullanır. V4'ün canlı analize özel merkez kırpma adımı kaldırıldı.
 - Canlı servis GPU delegate ile başlamayı dener, başlatma veya çıkarım başarısız olursa CPU'ya döner. GPU seçimi yeni paylaşım oturumunda uygulanır. Delegate kısmi olabilir; gerçek hız cihazda ölçülür.
@@ -32,4 +39,4 @@ CI: Android SDK 36, Gradle 8.11.1, JDK 17; model indirme ve kontrolü, unit test
 
 Model genel amaçlı SSD MobileNet V1 olarak kaldı. Sanal oyun karakterlerinin tanınması veya herhangi bir oyunun otomatik kontrolü garanti edilmez. V3/V4'ten gelen deneysel hareket özelliği geliştirilmedi; yalnız açıkça izinli ortamda kullanılmalıdır. Erişilebilirlik hassas bir izindir. Teşhis için gerekli değildir. Rekabetçi oyunlarda hesap yaptırımı riski vardır. Önizleme hassas görüntü içerebilir, gerekli değilse kapatın.
 
-Yerel 13 Kotlin kontrolü başarılı. Android APK ve cihaz testi yapılmadı. Ayrıntı TEST-RESULTS.txt.
+Yerel 19 Kotlin kontrolü başarılı. Android APK ve cihaz testi yapılmadı. Ayrıntı TEST-RESULTS.txt.

@@ -86,15 +86,19 @@ class ObjectDetectorHelper(context: Context, useGpu: Boolean = false) : AutoClos
             "sınıf ${classes[0][i]}: ${if(scores[0][i].isFinite()) (scores[0][i]*100).toInt() else 0}%"
         }
         val result = ArrayList<DetectedCharacter>()
+        var broadRejected = 0
+        var invalidRejected = 0
         fun fx(x: Float) = ((region.left+(x*side-padX)/ratio)/frame.width).coerceIn(0f,1f)
         fun fy(y: Float) = ((region.top+(y*side-padY)/ratio)/frame.height).coerceIn(0f,1f)
         for (i in 0 until n) {
             val score = scores[0][i]
             if (!score.isFinite() || score < config.confidenceThreshold || !classes[0][i].isFinite() || classes[0][i].toInt() != 0) continue
             val b = boxes[0][i]
-            if (b.any { !it.isFinite() }) continue
+            if (b.any { !it.isFinite() }) { invalidRejected++; continue }
             val rect = RectF(fx(b[1]), fy(b[0]), fx(b[3]), fy(b[2]))
-            if (rect.width() < .008f || rect.height() < .015f) continue
+            if (rect.width() < .008f || rect.height() < .015f) { invalidRejected++; continue }
+            val geometry = ImageBox(rect.left, rect.top, rect.right, rect.bottom)
+            if (DetectionGeometry.broad(geometry)) { broadRejected++; continue }
             val x = rect.centerX()
             val y = rect.top + rect.height()*config.focusZone.verticalRatio
             val d = hypot(x-.5f, y-.5f)
@@ -103,7 +107,7 @@ class ObjectDetectorHelper(context: Context, useGpu: Boolean = false) : AutoClos
         val unique=DetectionGeometry.suppress(result,{it.confidence},{d->
             val r=d.boundingBox; ImageBox(r.left,r.top,r.right,r.bottom)
         })
-        rawSummary += "\nKişi adayları: ${result.size} • Benzersiz kutu: ${unique.size} • Eşik: ${(config.confidenceThreshold*100).toInt()}%"
+        rawSummary += "\nKişi adayları: ${result.size+broadRejected+invalidRejected} • Çok geniş/belirsiz: $broadRejected • Geçersiz: $invalidRejected • Tekrar: ${result.size-unique.size} • Kalan kutu: ${unique.size} • Eşik: ${(config.confidenceThreshold*100).toInt()}%"
         return unique
     }
 

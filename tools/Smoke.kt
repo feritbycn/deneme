@@ -18,5 +18,11 @@ fun main(){
     check(a.iou(a)==1f);check(a.iou(c)==0f);check(kotlin.math.abs(a.iou(b)-.64f)<.0001f)
     check(DetectionGeometry.suppress(listOf(b to .5f,a to .9f,c to .8f),{it.second},{it.first})==listOf(a to .9f,c to .8f))
     check(DetectionGeometry.suppress(emptyList<ImageBox>(),{1f},{it}).isEmpty())
-    println("PASS: 13 pure Kotlin checks (4 math; 4 RGBA; 5 detection geometry)")
+    check(DetectionGeometry.broad(ImageBox(.02f,.04f,.98f,.96f)))
+    check(!DetectionGeometry.broad(ImageBox(.35f,.01f,.65f,.99f)))
+    val d=ImageBox(.2f,.2f,.4f,.8f);val e=ImageBox(.23f,.28f,.37f,.68f);val f=ImageBox(.38f,.2f,.58f,.8f)
+    check(DetectionGeometry.duplicate(d,e));check(!DetectionGeometry.duplicate(d,f))
+    check(DetectionGeometry.suppress(listOf(e,d,f),{if(it==d) .9f else .7f},{it})==listOf(d,f))
+    check(DetectionGeometry.suppress(listOf(ImageBox(Float.NaN,0f,1f,1f),ImageBox(.5f,0f,.2f,1f)),{1f},{it}).isEmpty())
+    println("PASS: 19 pure Kotlin checks (4 math; 4 RGBA; 11 detection geometry)")
 }

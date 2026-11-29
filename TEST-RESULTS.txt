@@ -1,5 +1,5 @@
-Smart Focus AI 5.0.0
-PASS: 13 pure Kotlin checks (4 math; 4 RGBA; 5 detection geometry).
-Command: kotlinc app/src/main/java/com/smartfocus/ai/ai/{FocusMath,RgbaFrame,DetectionGeometry}.kt tools/Smoke.kt -include-runtime -d smoke.jar && java -jar smoke.jar
-JUnit geometry tests added; Android Gradle/JUnit, lint and APK not executed locally (SDK and Gradle unavailable). GitHub workflow configured to execute these.
-NOT TESTED: Android device, actual MediaProjection frames, live GPU delegate, model outputs on phone, games.
+Smart Focus AI 6.0.0
+Yerel Kotlin JVM smoke: PASS — 19/19 kontrol.
+4 odak matematiği; 4 RGBA; 11 geometri kontrolü.
+Yeni kontroller: geniş belirsiz kutu, dar yakın portre, iç içe tekrar, komşu ayrı kutu, tekrar filtresi, geçersiz kutu.
+Android bağımlılıkları içeren testler, CI derlemesi, gerçek görüntü model çıkarımı ve cihaz testleri bu ortamda çalıştırılmadı.
